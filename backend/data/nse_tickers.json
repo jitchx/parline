@@ -1,0 +1,78 @@
+{
+  "benchmarks": [
+    { "symbol": "^NSEI", "label": "Nifty 50", "name": "NIFTY 50 Index", "sector": "Index" },
+    { "symbol": "^BSESN", "label": "Sensex", "name": "S&P BSE Sensex", "sector": "Index" }
+  ],
+  "presets": [
+    {
+      "id": "sectors-pulse",
+      "label": "Sectors vs Nifty",
+      "description": "Compare Bank, IT, Auto, and Pharma indices against Nifty 50",
+      "benchmark": "^NSEI",
+      "stocks": ["^NSEBANK", "^CNXIT", "^CNXAUTO"]
+    },
+    {
+      "id": "it-heavyweights",
+      "label": "IT Heavyweights",
+      "description": "See how major IT stocks stack up against Nifty 50",
+      "benchmark": "^NSEI",
+      "stocks": ["TCS.NS", "INFY.NS", "WIPRO.NS"]
+    },
+    {
+      "id": "banking-leaders",
+      "label": "Banking Leaders",
+      "description": "Compare top private and PSU banks against Nifty 50",
+      "benchmark": "^NSEI",
+      "stocks": ["HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS"]
+    },
+    {
+      "id": "market-bellwethers",
+      "label": "Market Bellwethers",
+      "description": "Track heavyweight index movers against Nifty 50",
+      "benchmark": "^NSEI",
+      "stocks": ["RELIANCE.NS", "BHARTIARTL.NS", "ITC.NS"]
+    }
+  ],
+  "instruments": [
+    { "symbol": "^NSEBANK", "label": "Nifty Bank", "name": "NIFTY Bank Index", "sector": "Sector Index" },
+    { "symbol": "^CNXIT", "label": "Nifty IT", "name": "NIFTY IT Index", "sector": "Sector Index" },
+    { "symbol": "^CNXAUTO", "label": "Nifty Auto", "name": "NIFTY Auto Index", "sector": "Sector Index" },
+    { "symbol": "^CNXPHARMA", "label": "Nifty Pharma", "name": "NIFTY Pharma Index", "sector": "Sector Index" },
+    { "symbol": "^CNXFMCG", "label": "Nifty FMCG", "name": "NIFTY FMCG Index", "sector": "Sector Index" },
+    { "symbol": "^CNXMETAL", "label": "Nifty Metal", "name": "NIFTY Metal Index", "sector": "Sector Index" },
+    { "symbol": "^CNXENERGY", "label": "Nifty Energy", "name": "NIFTY Energy Index", "sector": "Sector Index" },
+    { "symbol": "RELIANCE.NS", "label": "RELIANCE", "name": "Reliance Industries Ltd.", "sector": "Energy" },
+    { "symbol": "TCS.NS", "label": "TCS", "name": "Tata Consultancy Services Ltd.", "sector": "IT" },
+    { "symbol": "HDFCBANK.NS", "label": "HDFCBANK", "name": "HDFC Bank Ltd.", "sector": "Banking" },
+    { "symbol": "ICICIBANK.NS", "label": "ICICIBANK", "name": "ICICI Bank Ltd.", "sector": "Banking" },
+    { "symbol": "INFY.NS", "label": "INFY", "name": "Infosys Ltd.", "sector": "IT" },
+    { "symbol": "BHARTIARTL.NS", "label": "BHARTIARTL", "name": "Bharti Airtel Ltd.", "sector": "Telecom" },
+    { "symbol": "SBIN.NS", "label": "SBIN", "name": "State Bank of India", "sector": "Banking" },
+    { "symbol": "ITC.NS", "label": "ITC", "name": "ITC Ltd.", "sector": "FMCG" },
+    { "symbol": "LT.NS", "label": "LT", "name": "Larsen & Toubro Ltd.", "sector": "Infrastructure" },
+    { "symbol": "AXISBANK.NS", "label": "AXISBANK", "name": "Axis Bank Ltd.", "sector": "Banking" },
+    { "symbol": "KOTAKBANK.NS", "label": "KOTAKBANK", "name": "Kotak Mahindra Bank Ltd.", "sector": "Banking" },
+    { "symbol": "WIPRO.NS", "label": "WIPRO", "name": "Wipro Ltd.", "sector": "IT" },
+    { "symbol": "HCLTECH.NS", "label": "HCLTECH", "name": "HCL Technologies Ltd.", "sector": "IT" },
+    { "symbol": "TECHM.NS", "label": "TECHM", "name": "Tech Mahindra Ltd.", "sector": "IT" },
+    { "symbol": "MARUTI.NS", "label": "MARUTI", "name": "Maruti Suzuki India Ltd.", "sector": "Auto" },
+    { "symbol": "TATAMOTORS.NS", "label": "TATAMOTORS", "name": "Tata Motors Ltd.", "sector": "Auto" },
+    { "symbol": "M&M.NS", "label": "M&M", "name": "Mahindra & Mahindra Ltd.", "sector": "Auto" },
+    { "symbol": "BAJFINANCE.NS", "label": "BAJFINANCE", "name": "Bajaj Finance Ltd.", "sector": "Financials" },
+    { "symbol": "SUNPHARMA.NS", "label": "SUNPHARMA", "name": "Sun Pharmaceutical Industries Ltd.", "sector": "Pharma" },
+    { "symbol": "CIPLA.NS", "label": "CIPLA", "name": "Cipla Ltd.", "sector": "Pharma" },
+    { "symbol": "DRREDDY.NS", "label": "DRREDDY", "name": "Dr. Reddy's Laboratories Ltd.", "sector": "Pharma" },
+    { "symbol": "HINDUNILVR.NS", "label": "HINDUNILVR", "name": "Hindustan Unilever Ltd.", "sector": "FMCG" },
+    { "symbol": "TATASTEEL.NS", "label": "TATASTEEL", "name": "Tata Steel Ltd.", "sector": "Metals" },
+    { "symbol": "JSWSTEEL.NS", "label": "JSWSTEEL", "name": "JSW Steel Ltd.", "sector": "Metals" },
+    { "symbol": "HINDALCO.NS", "label": "HINDALCO", "name": "Hindalco Industries Ltd.", "sector": "Metals" },
+    { "symbol": "NTPC.NS", "label": "NTPC", "name": "NTPC Ltd.", "sector": "Power & Energy" },
+    { "symbol": "POWERGRID.NS", "label": "POWERGRID", "name": "Power Grid Corporation of India Ltd.", "sector": "Power & Energy" },
+    { "symbol": "ASIANPAINT.NS", "label": "ASIANPAINT", "name": "Asian Paints Ltd.", "sector": "Consumer" },
+    { "symbol": "ULTRACEMCO.NS", "label": "ULTRACEMCO", "name": "UltraTech Cement Ltd.", "sector": "Cement" },
+    { "symbol": "ADANIENT.NS", "label": "ADANIENT", "name": "Adani Enterprises Ltd.", "sector": "Conglomerate" },
+    { "symbol": "ADANIPORTS.NS", "label": "ADANIPORTS", "name": "Adani Ports and Special Economic Zone Ltd.", "sector": "Infrastructure" },
+    { "symbol": "ZOMATO.NS", "label": "ZOMATO", "name": "Eternal Ltd.", "sector": "Consumer Tech" },
+    { "symbol": "TRENT.NS", "label": "TRENT", "name": "Trent Ltd.", "sector": "Retail" }
+  ]
+}
