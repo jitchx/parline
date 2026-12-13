@@ -1,0 +1,440 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ColorType,
+  CrosshairMode,
+  LineSeries,
+  LineStyle,
+  createChart,
+  type IChartApi,
+  type ISeriesApi,
+  type LineData,
+  type MouseEventParams,
+  type Time,
+  type UTCTimestamp,
+  type WhitespaceData,
+} from "lightweight-charts";
+
+import {
+  BENCHMARK_COLOR,
+  formatIstTick,
+  formatIstTooltipTime,
+  formatSignedPct,
+  getStockColor,
+} from "@/lib/format";
+import type { ParlineSnapshot, SeriesStats, Timeframe } from "@/lib/types";
+
+interface ParlineChartProps {
+  snapshot: ParlineSnapshot | null;
+  timeframe: Timeframe;
+  loading?: boolean;
+}
+
+interface ScrubReadout {
+  timestamp: number;
+  benchmarkPct: number | null;
+  stockPcts: Record<string, number | null>;
+}
+
+interface ManagedSeries {
+  symbol: string;
+  isBenchmark: boolean;
+  api: ISeriesApi<"Line">;
+}
+
+function buildSeriesData(
+  timestamps: number[],
+  values: Array<number | null>
+): Array<LineData<Time> | WhitespaceData<Time>> {
+  const points: Array<LineData<Time> | WhitespaceData<Time>> = [];
+  const count = Math.min(timestamps.length, values.length);
+
+  for (let i = 0; i < count; i += 1) {
+    const time = timestamps[i] as UTCTimestamp;
+    const val = values[i];
+    if (val === null || val === undefined || Number.isNaN(val)) {
+      points.push({ time });
+    } else {
+      points.push({ time, value: val });
+    }
+  }
+
+  return points;
+}
+
+function extractLineValue(
+  param: MouseEventParams<Time>,
+  series: ISeriesApi<"Line">
+): number | null {
+  const datum = param.seriesData.get(series);
+  if (datum && "value" in datum && typeof datum.value === "number") {
+    return datum.value;
+  }
+  return null;
+}
+
+export default function ParlineChart({
+  snapshot,
+  timeframe,
+  loading = false,
+}: ParlineChartProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const seriesMapRef = useRef<ManagedSeries[]>([]);
+  const timeframeRef = useRef<Timeframe>(timeframe);
+  const lastViewKeyRef = useRef<string>("");
+
+  const [scrub, setScrub] = useState<ScrubReadout | null>(null);
+
+  useEffect(() => {
+    timeframeRef.current = timeframe;
+  }, [timeframe]);
+
+  // 1. Initialize chart instance once on mount
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const chart = createChart(container, {
+      autoSize: true,
+      layout: {
+        background: { type: ColorType.Solid, color: "#FFFFFF" },
+        textColor: "#52525B",
+        fontFamily:
+          "var(--font-geist-sans), -apple-system, BlinkMacSystemFont, sans-serif",
+        fontSize: 12,
+        attributionLogo: true,
+      },
+      grid: {
+        vertLines: { color: "#F4F4F5" },
+        horzLines: { color: "#F4F4F5" },
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: {
+          color: "#A1A1AA",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: "#09090B",
+        },
+        horzLine: {
+          color: "#D4D4D8",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: "#09090B",
+        },
+      },
+      rightPriceScale: {
+        borderColor: "#E4E4E7",
+        scaleMargins: {
+          top: 0.14,
+          bottom: 0.14,
+        },
+      },
+      timeScale: {
+        borderColor: "#E4E4E7",
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 4,
+        tickMarkFormatter: (time: Time) => {
+          if (typeof time === "number") {
+            return formatIstTick(time, timeframeRef.current);
+          }
+          return "";
+        },
+      },
+      localization: {
+        priceFormatter: (price: number) => formatSignedPct(price),
+        timeFormatter: (time: Time) => {
+          if (typeof time === "number") {
+            return formatIstTooltipTime(time, timeframeRef.current);
+          }
+          return "";
+        },
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        mouseWheel: true,
+        pinch: true,
+        axisPressedMouseMove: {
+          time: true,
+          price: false,
+        },
+      },
+    });
+
+    const handleCrosshairMove = (param: MouseEventParams<Time>) => {
+      if (
+        !param.point ||
+        typeof param.time !== "number" ||
+        param.point.x < 0 ||
+        param.point.y < 0
+      ) {
+        setScrub(null);
+        return;
+      }
+
+      let benchmarkPct: number | null = null;
+      const stockPcts: Record<string, number | null> = {};
+
+      for (const item of seriesMapRef.current) {
+        const val = extractLineValue(param, item.api);
+        if (item.isBenchmark) {
+          benchmarkPct = val;
+        } else {
+          stockPcts[item.symbol] = val;
+        }
+      }
+
+      setScrub({
+        timestamp: param.time,
+        benchmarkPct,
+        stockPcts,
+      });
+    };
+
+    chart.subscribeCrosshairMove(handleCrosshairMove);
+    chartRef.current = chart;
+
+    return () => {
+      chart.unsubscribeCrosshairMove(handleCrosshairMove);
+      chart.remove();
+      chartRef.current = null;
+      seriesMapRef.current = [];
+    };
+  }, []);
+
+  // 2. Refresh X-axis IST formatting whenever timeframe switches
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+
+    chart.applyOptions({
+      timeScale: {
+        tickMarkFormatter: (time: Time) => {
+          if (typeof time === "number") {
+            return formatIstTick(time, timeframe);
+          }
+          return "";
+        },
+      },
+      localization: {
+        timeFormatter: (time: Time) => {
+          if (typeof time === "number") {
+            return formatIstTooltipTime(time, timeframe);
+          }
+          return "";
+        },
+      },
+    });
+  }, [timeframe]);
+
+  // 3. Render benchmark + stock series whenever snapshot updates
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+
+    // Clear previous series cleanly
+    for (const existing of seriesMapRef.current) {
+      chart.removeSeries(existing.api);
+    }
+    seriesMapRef.current = [];
+    setScrub(null);
+
+    if (!snapshot || snapshot.timestamps.length === 0) {
+      return;
+    }
+
+    const managed: ManagedSeries[] = [];
+
+    // Benchmark dashed line + 0.00% par baseline
+    const benchSeries = chart.addSeries(LineSeries, {
+      color: BENCHMARK_COLOR,
+      lineWidth: 2,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: true,
+      crosshairMarkerVisible: true,
+      crosshairMarkerRadius: 4,
+      title: snapshot.benchmark.label,
+    });
+
+    benchSeries.setData(
+      buildSeriesData(snapshot.timestamps, snapshot.benchmark.normalized)
+    );
+
+    benchSeries.createPriceLine({
+      price: 0,
+      color: "#A1A1AA",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dotted,
+      axisLabelVisible: true,
+      title: "Par",
+    });
+
+    managed.push({
+      symbol: snapshot.benchmark.symbol,
+      isBenchmark: true,
+      api: benchSeries,
+    });
+
+    // Comparison stock curves (solid, high-contrast)
+    snapshot.stocks.forEach((stock: SeriesStats, idx: number) => {
+      const stockSeries = chart.addSeries(LineSeries, {
+        color: getStockColor(idx),
+        lineWidth: 2,
+        lineStyle: LineStyle.Solid,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        crosshairMarkerVisible: true,
+        crosshairMarkerRadius: 4,
+        title: stock.label,
+      });
+
+      stockSeries.setData(
+        buildSeriesData(snapshot.timestamps, stock.normalized)
+      );
+
+      managed.push({
+        symbol: stock.symbol,
+        isBenchmark: false,
+        api: stockSeries,
+      });
+    });
+
+    seriesMapRef.current = managed;
+
+    // Only auto-fit viewport when tickers, timeframe, or baseline mode change
+    const viewKey = [
+      snapshot.benchmark.symbol,
+      snapshot.stocks.map((s) => s.symbol).join(","),
+      timeframe,
+      snapshot.baseline_mode,
+    ].join("|");
+
+    if (lastViewKeyRef.current !== viewKey) {
+      chart.timeScale().fitContent();
+      lastViewKeyRef.current = viewKey;
+    }
+  }, [snapshot, timeframe]);
+
+  const legendItems = useMemo(() => {
+    if (!snapshot) return [];
+
+    const activeBenchPct = scrub
+      ? scrub.benchmarkPct
+      : snapshot.benchmark.latest_return_pct;
+
+    const items = [
+      {
+        symbol: snapshot.benchmark.symbol,
+        label: snapshot.benchmark.label,
+        color: BENCHMARK_COLOR,
+        dashed: true,
+        returnPct: activeBenchPct,
+        alphaPct: null as number | null,
+      },
+    ];
+
+    snapshot.stocks.forEach((stock, idx) => {
+      const activeStockPct = scrub
+        ? (scrub.stockPcts[stock.symbol] ?? null)
+        : stock.latest_return_pct;
+
+      const alphaPct =
+        activeStockPct !== null && activeBenchPct !== null
+          ? Number((activeStockPct - activeBenchPct).toFixed(2))
+          : null;
+
+      items.push({
+        symbol: stock.symbol,
+        label: stock.label,
+        color: getStockColor(idx),
+        dashed: false,
+        returnPct: activeStockPct,
+        alphaPct,
+      });
+    });
+
+    return items;
+  }, [snapshot, scrub]);
+
+  const hasData = Boolean(snapshot && snapshot.timestamps.length > 0);
+
+  return (
+    <section className="rounded-xl border border-zinc-200 bg-white">
+      {/* Inline Scrub & Legend Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-zinc-100 px-4 py-3 sm:px-5">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          {legendItems.map((item) => (
+            <div
+              key={item.symbol}
+              className="flex items-center gap-2 text-xs sm:text-sm"
+            >
+              <span
+                className="inline-block h-0.5 w-4 shrink-0"
+                style={{
+                  borderTop: item.dashed
+                    ? `2px dashed ${item.color}`
+                    : `2.5px solid ${item.color}`,
+                }}
+              />
+              <span className="font-medium text-zinc-900">{item.label}</span>
+              <span className="font-mono tabular-nums text-zinc-700">
+                {formatSignedPct(item.returnPct)}
+              </span>
+              {item.alphaPct !== null && (
+                <span
+                  className={`font-mono text-[11px] tabular-nums ${
+                    item.alphaPct > 0.15
+                      ? "text-emerald-700"
+                      : item.alphaPct < -0.15
+                        ? "text-rose-700"
+                        : "text-zinc-500"
+                  }`}
+                >
+                  ({formatSignedPct(item.alphaPct)} vs bench)
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div className="font-mono text-xs tabular-nums text-zinc-500">
+          {scrub
+            ? formatIstTooltipTime(scrub.timestamp, timeframe)
+            : snapshot
+              ? snapshot.baseline_mode === "prev_close"
+                ? "Indexed to prev close (0.00%)"
+                : "Indexed to session open (0.00%)"
+              : ""}
+        </div>
+      </div>
+
+      {/* Chart Canvas Area */}
+      <div className="relative h-[340px] w-full sm:h-[430px]">
+        <div ref={containerRef} className="h-full w-full" />
+
+        {loading && !hasData && (
+          <div className="absolute inset-0 flex items-center justify-center bg-white/80">
+            <p className="text-sm text-zinc-500">Loading market curves...</p>
+          </div>
+        )}
+
+        {!loading && !hasData && (
+          <div className="absolute inset-0 flex items-center justify-center bg-white">
+            <p className="text-sm text-zinc-500">
+              No session points available for this selection.
+            </p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
