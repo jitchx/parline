@@ -14,3 +14,5 @@ frontend/.env*.local
 # OS & Editor
 .DS_Store
 Thumbs.db
+# Runtime replay snapshots
+backend/data/replays/
