@@ -372,7 +372,9 @@ export default function ParlineDashboard() {
                             : "text-zinc-600 hover:text-zinc-950"
                         }`}
                       >
-                        {item.label}
+                        {item.value === "open" && timeframe !== "1D"
+                        ? "Period Start"
+                        : item.label}
                       </button>
                     );
                   })}

@@ -96,6 +96,8 @@ async def build_comparison_payload(
     strength & plain-English takeaway, and attach freshness metadata.
     """
     bench_sym = benchmark.strip().upper()
+    if not bench_sym:
+        raise HTTPException(status_code=400, detail="Benchmark symbol is required.")
     stock_syms = [s for s in stocks if s != bench_sym]
     clock = get_market_clock()
     is_live_session = clock["is_open"] and timeframe == "1D"

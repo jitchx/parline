@@ -412,7 +412,9 @@ export default function ParlineChart({
             : snapshot
               ? snapshot.baseline_mode === "prev_close"
                 ? "Indexed to prev close (0.00%)"
-                : "Indexed to session open (0.00%)"
+                : timeframe === "1D"
+                  ? "Indexed to session open (0.00%)"
+                  : "Indexed to period start (0.00%)"
               : ""}
         </div>
       </div>
