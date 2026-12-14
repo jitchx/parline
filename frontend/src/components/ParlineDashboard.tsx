@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import ComparisonCards from "@/components/ComparisonCards";
+import ComparisonMatrix from "@/components/ComparisonMatrix";
 import ParlineChart from "@/components/ParlineChart";
 import TickerSearch from "@/components/TickerSearch";
 import {
@@ -461,10 +462,16 @@ export default function ParlineDashboard() {
         />
 
         {/* Plain-English Readout & Scorecards */}
-        <ComparisonCards
-          snapshot={payload?.snapshot ?? null}
-          loading={loading}
-        />
+     <ComparisonCards
+       snapshot={payload?.snapshot ?? null}
+       loading={loading}
+     />
+
+     {/* Side-by-Side INR Breakdown & Session Inflections */}
+     <ComparisonMatrix
+       snapshot={payload?.snapshot ?? null}
+       timeframe={timeframe}
+     />
 
         {/* Minimal Footer */}
         <footer className="flex flex-col items-start justify-between gap-2 border-t border-zinc-200/80 pt-4 text-xs text-zinc-500 sm:flex-row sm:items-center">
