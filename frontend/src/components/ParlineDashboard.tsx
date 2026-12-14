@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-
+import Link from "next/link";
+import ParlineLogo from "@/components/ParlineLogo";
 import ComparisonCards from "@/components/ComparisonCards";
 import ComparisonMatrix from "@/components/ComparisonMatrix";
 import ParlineChart from "@/components/ParlineChart";
