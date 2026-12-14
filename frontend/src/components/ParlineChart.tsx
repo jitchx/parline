@@ -20,6 +20,7 @@ import {
   BENCHMARK_COLOR,
   formatIstTick,
   formatIstTooltipTime,
+  formatPrice,
   formatSignedPct,
   getStockColor,
 } from "@/lib/format";
@@ -72,6 +73,21 @@ function extractLineValue(
     return datum.value;
   }
   return null;
+}
+
+function derivePriceFromPct(
+  anchorPrice: number | null,
+  pct: number | null
+): number | null {
+  if (
+    anchorPrice === null ||
+    pct === null ||
+    Number.isNaN(anchorPrice) ||
+    Number.isNaN(pct)
+  ) {
+    return null;
+  }
+  return anchorPrice * (1 + pct / 100);
 }
 
 export default function ParlineChart({
@@ -136,7 +152,7 @@ export default function ParlineChart({
         borderColor: "#E4E4E7",
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 4,
+        rightOffset: 5,
         tickMarkFormatter: (time: Time) => {
           if (typeof time === "number") {
             return formatIstTick(time, timeframeRef.current);
@@ -240,7 +256,6 @@ export default function ParlineChart({
     const chart = chartRef.current;
     if (!chart) return;
 
-    // Clear previous series cleanly
     for (const existing of seriesMapRef.current) {
       chart.removeSeries(existing.api);
     }
@@ -253,7 +268,6 @@ export default function ParlineChart({
 
     const managed: ManagedSeries[] = [];
 
-    // Benchmark dashed line + 0.00% par baseline
     const benchSeries = chart.addSeries(LineSeries, {
       color: BENCHMARK_COLOR,
       lineWidth: 2,
@@ -284,7 +298,6 @@ export default function ParlineChart({
       api: benchSeries,
     });
 
-    // Comparison stock curves (solid, high-contrast)
     snapshot.stocks.forEach((stock: SeriesStats, idx: number) => {
       const stockSeries = chart.addSeries(LineSeries, {
         color: getStockColor(idx),
@@ -310,7 +323,6 @@ export default function ParlineChart({
 
     seriesMapRef.current = managed;
 
-    // Only auto-fit viewport when tickers, timeframe, or baseline mode change
     const viewKey = [
       snapshot.benchmark.symbol,
       snapshot.stocks.map((s) => s.symbol).join(","),
@@ -331,12 +343,18 @@ export default function ParlineChart({
       ? scrub.benchmarkPct
       : snapshot.benchmark.latest_return_pct;
 
+    const activeBenchPrice = scrub
+      ? derivePriceFromPct(snapshot.benchmark.anchor_price, scrub.benchmarkPct)
+      : snapshot.benchmark.latest_price;
+
     const items = [
       {
         symbol: snapshot.benchmark.symbol,
         label: snapshot.benchmark.label,
         color: BENCHMARK_COLOR,
         dashed: true,
+        price: activeBenchPrice,
+        anchorPrice: snapshot.benchmark.anchor_price,
         returnPct: activeBenchPct,
         alphaPct: null as number | null,
       },
@@ -346,6 +364,10 @@ export default function ParlineChart({
       const activeStockPct = scrub
         ? (scrub.stockPcts[stock.symbol] ?? null)
         : stock.latest_return_pct;
+
+      const activeStockPrice = scrub
+        ? derivePriceFromPct(stock.anchor_price, activeStockPct)
+        : stock.latest_price;
 
       const alphaPct =
         activeStockPct !== null && activeBenchPct !== null
@@ -357,6 +379,8 @@ export default function ParlineChart({
         label: stock.label,
         color: getStockColor(idx),
         dashed: false,
+        price: activeStockPrice,
+        anchorPrice: stock.anchor_price,
         returnPct: activeStockPct,
         alphaPct,
       });
@@ -369,7 +393,7 @@ export default function ParlineChart({
 
   return (
     <section className="rounded-xl border border-zinc-200 bg-white">
-      {/* Inline Scrub & Legend Strip */}
+      {/* Live & Scrubbed Price + Return Strip */}
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-zinc-100 px-4 py-3 sm:px-5">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           {legendItems.map((item) => (
@@ -385,8 +409,11 @@ export default function ParlineChart({
                     : `2.5px solid ${item.color}`,
                 }}
               />
-              <span className="font-medium text-zinc-900">{item.label}</span>
-              <span className="font-mono tabular-nums text-zinc-700">
+              <span className="font-semibold text-zinc-950">{item.label}</span>
+              <span className="font-mono text-xs tabular-nums text-zinc-500">
+                {formatPrice(item.price, item.symbol)}
+              </span>
+              <span className="font-mono font-medium tabular-nums text-zinc-900">
                 {formatSignedPct(item.returnPct)}
               </span>
               {item.alphaPct !== null && (
@@ -399,28 +426,32 @@ export default function ParlineChart({
                         : "text-zinc-500"
                   }`}
                 >
-                  ({formatSignedPct(item.alphaPct)} vs bench)
+                  ({formatSignedPct(item.alphaPct)} α)
                 </span>
               )}
             </div>
           ))}
         </div>
 
-        <div className="font-mono text-xs tabular-nums text-zinc-500">
-          {scrub
-            ? formatIstTooltipTime(scrub.timestamp, timeframe)
-            : snapshot
-              ? snapshot.baseline_mode === "prev_close"
-                ? "Indexed to prev close (0.00%)"
+        <div className="flex items-center gap-3 font-mono text-xs tabular-nums text-zinc-500">
+          {scrub ? (
+            <span className="rounded bg-zinc-900 px-2 py-0.5 text-[11px] text-white">
+              {formatIstTooltipTime(scrub.timestamp, timeframe)}
+            </span>
+          ) : snapshot ? (
+            <span>
+              {snapshot.baseline_mode === "prev_close"
+                ? "Zeroed at prev close"
                 : timeframe === "1D"
-                  ? "Indexed to session open (0.00%)"
-                  : "Indexed to period start (0.00%)"
-              : ""}
+                  ? "Zeroed at session open"
+                  : "Zeroed at period start"}
+            </span>
+          ) : null}
         </div>
       </div>
 
       {/* Chart Canvas Area */}
-      <div className="relative h-[340px] w-full sm:h-[430px]">
+      <div className="relative h-[360px] w-full sm:h-[440px]">
         <div ref={containerRef} className="h-full w-full" />
 
         {loading && !hasData && (
@@ -437,6 +468,31 @@ export default function ParlineChart({
           </div>
         )}
       </div>
+
+      {/* Bottom Anchor & Axis Context Strip */}
+      {snapshot && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-zinc-100 bg-zinc-50/60 px-4 py-2 text-[11px] text-zinc-500 sm:px-5">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
+            <span className="font-sans font-medium text-zinc-600">
+              0.00% Anchors:
+            </span>
+            <span>
+              {snapshot.benchmark.label}{" "}
+              {formatPrice(
+                snapshot.benchmark.anchor_price,
+                snapshot.benchmark.symbol
+              )}
+            </span>
+            {snapshot.stocks.map((stock) => (
+              <span key={stock.symbol}>
+                {stock.label}{" "}
+                {formatPrice(stock.anchor_price, stock.symbol)}
+              </span>
+            ))}
+          </div>
+          <span>Drag to pan · Scroll to zoom · Hover to inspect ₹ &amp; α</span>
+        </div>
+      )}
     </section>
   );
 }
