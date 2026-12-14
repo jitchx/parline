@@ -1,5 +1,5 @@
-import ParlineDashboard from "@/components/ParlineDashboard";
+import LandingPage from "@/components/LandingPage";
 
 export default function HomePage() {
-  return <ParlineDashboard />;
+  return <LandingPage />;
 }
