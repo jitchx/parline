@@ -2,7 +2,9 @@ interface ParlineLogoProps {
   className?: string;
 }
 
-export default function ParlineLogo({ className = "h-6 w-6" }: ParlineLogoProps) {
+export default function ParlineLogo({
+  className = "h-6 w-6",
+}: ParlineLogoProps) {
   return (
     <svg
       viewBox="0 0 28 28"
@@ -11,7 +13,15 @@ export default function ParlineLogo({ className = "h-6 w-6" }: ParlineLogoProps)
       aria-hidden="true"
       className={className}
     >
-      <rect width="28" height="28" rx="7" fill="#09090B" />
+      <rect
+        x="0.5"
+        y="0.5"
+        width="27"
+        height="27"
+        rx="6.5"
+        className="fill-zinc-950 stroke-zinc-950 dark:fill-zinc-900 dark:stroke-zinc-700"
+        strokeWidth="1"
+      />
       {/* Dashed Par Baseline */}
       <line
         x1="5.5"

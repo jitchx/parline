@@ -6,8 +6,9 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import MarketBackdrop from "@/components/MarketBackdrop";
 import ParlineLogo from "@/components/ParlineLogo";
+import ThemeToggle from "@/components/ThemeToggle";
 import { API_BASE_URL, fetchComparison } from "@/lib/api";
-import { formatPrice, formatSignedPct } from "@/lib/format";
+import { formatPrice, formatSignedPct, MAX_STOCKS } from "@/lib/format";
 import type { ComparisonPayload, SeriesStats, Timeframe } from "@/lib/types";
 
 interface HealthStatus {
@@ -29,6 +30,8 @@ interface LiveBasket {
   thesis: string;
   href: string;
 }
+
+type BasketFilter = "all" | "^NSEI" | "^BSESN" | "saved";
 
 const LIVE_BASKETS: LiveBasket[] = [
   {
@@ -90,12 +93,27 @@ const QUICK_TICKER_PICKS = [
   "TATAMOTORS",
 ];
 
+const BUILDER_SUGGESTIONS = [
+  "RELIANCE",
+  "TCS",
+  "INFY",
+  "HDFCBANK",
+  "ICICIBANK",
+  "SBIN",
+  "TRENT",
+  "BHARTIARTL",
+];
+
+const TIMEFRAME_OPTIONS: Timeframe[] = ["1D", "5D", "1M"];
+
 function buildSparklinePath(
   values: Array<number | null>,
   width: number,
   height: number
 ): string {
-  const clean = values.filter((v): v is number => v !== null && !Number.isNaN(v));
+  const clean = values.filter(
+    (v): v is number => v !== null && !Number.isNaN(v)
+  );
   if (clean.length < 2) return "";
 
   const min = Math.min(...clean, 0);
@@ -129,20 +147,72 @@ function normalizeQuickTicker(raw: string): string {
   return `${cleaned}.NS`;
 }
 
+function stripExchangeSuffix(symbol: string): string {
+  return symbol.replace(/\.(NS|BO)$/i, "");
+}
+
+function buildCompareHref(
+  benchmark: string,
+  stocks: string[],
+  timeframe: Timeframe
+): string {
+  const params = new URLSearchParams({
+    benchmark,
+    stocks: stocks.join(","),
+    tf: timeframe,
+    baseline: "open",
+  });
+  return `/compare?${params.toString()}`;
+}
+
 export default function LandingPage() {
   const router = useRouter();
 
   const [health, setHealth] = useState<HealthStatus | null>(null);
-  const [activeBasketId, setActiveBasketId] = useState<string>(LIVE_BASKETS[0].id);
-  const [livePayload, setLivePayload] = useState<ComparisonPayload | null>(null);
+  const [activeBasketId, setActiveBasketId] = useState<string>(
+    LIVE_BASKETS[0].id
+  );
+  const [livePayload, setLivePayload] = useState<ComparisonPayload | null>(
+    null
+  );
   const [pulseLoading, setPulseLoading] = useState<boolean>(true);
   const [hoveredStock, setHoveredStock] = useState<string | null>(null);
   const [quickSymbol, setQuickSymbol] = useState<string>("");
+
+  // Lower Basket Workbench State
+  const [basketFilter, setBasketFilter] = useState<BasketFilter>("all");
+  const [selectedWorkbenchId, setSelectedWorkbenchId] = useState<string>(
+    LIVE_BASKETS[0].id
+  );
+  const [workbenchTimeframe, setWorkbenchTimeframe] = useState<Timeframe>(
+    LIVE_BASKETS[0].timeframe
+  );
+  const [composerOpen, setComposerOpen] = useState<boolean>(false);
+  const [customBenchmark, setCustomBenchmark] = useState<string>("^NSEI");
+  const [customTimeframe, setCustomTimeframe] = useState<Timeframe>("1D");
+  const [customTickers, setCustomTickers] = useState<string[]>([
+    "TCS.NS",
+    "RELIANCE.NS",
+  ]);
+  const [customTickerInput, setCustomTickerInput] = useState<string>("");
 
   const activeBasket = useMemo(
     () => LIVE_BASKETS.find((b) => b.id === activeBasketId) ?? LIVE_BASKETS[0],
     [activeBasketId]
   );
+
+  const filteredBaskets = useMemo(() => {
+    if (basketFilter === "all") return LIVE_BASKETS;
+    if (basketFilter === "saved") return [];
+    return LIVE_BASKETS.filter((b) => b.benchmark === basketFilter);
+  }, [basketFilter]);
+
+  const selectedWorkbenchBasket = useMemo(() => {
+    const inFiltered = filteredBaskets.find(
+      (b) => b.id === selectedWorkbenchId
+    );
+    return inFiltered ?? filteredBaskets[0] ?? LIVE_BASKETS[0];
+  }, [filteredBaskets, selectedWorkbenchId]);
 
   // Forward legacy /?benchmark=... share URLs directly to /compare
   useEffect(() => {
@@ -205,13 +275,42 @@ export default function LandingPage() {
       router.push("/compare");
       return;
     }
-    const params = new URLSearchParams({
-      benchmark: "^NSEI",
-      stocks: sym,
-      tf: "1D",
-      baseline: "open",
+    router.push(buildCompareHref("^NSEI", [sym], "1D"));
+  };
+
+  const handleSelectWorkbenchBasket = (basket: LiveBasket) => {
+    setComposerOpen(false);
+    setSelectedWorkbenchId(basket.id);
+    setWorkbenchTimeframe(basket.timeframe);
+  };
+
+  const handleAddCustomTicker = (rawValue: string) => {
+    const normalized = normalizeQuickTicker(rawValue);
+    if (!normalized) return;
+    setCustomTickers((prev) => {
+      if (prev.includes(normalized) || prev.length >= MAX_STOCKS) return prev;
+      return [...prev, normalized];
     });
-    router.push(`/compare?${params.toString()}`);
+    setCustomTickerInput("");
+  };
+
+  const handleCustomTickerSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    handleAddCustomTicker(customTickerInput);
+  };
+
+  const handleRemoveCustomTicker = (sym: string) => {
+    setCustomTickers((prev) => prev.filter((item) => item !== sym));
+  };
+
+  const handleLaunchCustomBasket = () => {
+    if (customTickers.length === 0) {
+      router.push("/compare");
+      return;
+    }
+    router.push(
+      buildCompareHref(customBenchmark, customTickers, customTimeframe)
+    );
   };
 
   const isLive = health?.market_status === "open";
@@ -219,7 +318,9 @@ export default function LandingPage() {
 
   const maxAbsAlpha = useMemo(() => {
     if (!snapshot) return 1.5;
-    const alphas = snapshot.stocks.map((s) => Math.abs(s.alpha_spread_pct ?? 0));
+    const alphas = snapshot.stocks.map((s) =>
+      Math.abs(s.alpha_spread_pct ?? 0)
+    );
     return Math.max(...alphas, 0.75);
   }, [snapshot]);
 
@@ -235,41 +336,18 @@ export default function LandingPage() {
   }, [snapshot, hoveredStock]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-zinc-950">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-[#FAFAFA]/90 backdrop-blur-md">
+    <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-zinc-950 transition-colors dark:bg-[#09090B] dark:text-zinc-50">
+      {/* Top Navigation — Minimal, Zero Redundancy */}
+      <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-[#FAFAFA]/90 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#09090B]/90">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-8">
-            <Link href="/" className="inline-flex items-center gap-2.5">
-              <ParlineLogo className="h-7 w-7 shrink-0" />
-              <span className="text-lg font-semibold tracking-tight text-zinc-950">
-                Parline
-              </span>
-            </Link>
+          <Link href="/" className="inline-flex items-center gap-2.5">
+            <ParlineLogo className="h-7 w-7 shrink-0" />
+            <span className="text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">
+              Parline
+            </span>
+          </Link>
 
-            <nav className="hidden items-center gap-6 text-sm text-zinc-600 md:flex">
-              <Link
-                href="/compare"
-                className="transition-colors hover:text-zinc-950"
-              >
-                Terminal
-              </Link>
-              <a
-                href="#baskets"
-                className="transition-colors hover:text-zinc-950"
-              >
-                Baskets
-              </a>
-              <Link
-                href="/compare?benchmark=%5ENSEI&stocks=%5ENSEBANK%2C%5ECNXIT%2C%5ECNXAUTO&tf=5D&baseline=open"
-                className="transition-colors hover:text-zinc-950"
-              >
-                Sector Rotation
-              </Link>
-            </nav>
-          </div>
-
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             {health && (
               <div className="hidden items-center gap-2 text-xs sm:inline-flex">
                 <span className="relative flex h-2 w-2">
@@ -278,24 +356,28 @@ export default function LandingPage() {
                   )}
                   <span
                     className={`relative inline-flex h-2 w-2 rounded-full ${
-                      isLive ? "bg-emerald-500" : "bg-zinc-400"
+                      isLive
+                        ? "bg-emerald-500"
+                        : "bg-zinc-400 dark:bg-zinc-600"
                     }`}
                   />
                 </span>
-                <span className="font-medium text-zinc-800">
+                <span className="font-medium text-zinc-800 dark:text-zinc-200">
                   {isLive ? "NSE Live" : "NSE Replay"}
                 </span>
                 {health.ist_time && (
-                  <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+                  <span className="font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
                     {health.ist_time.slice(11)}
                   </span>
                 )}
               </div>
             )}
 
+            <ThemeToggle />
+
             <Link
               href="/compare"
-              className="rounded-lg bg-zinc-950 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-zinc-800 sm:text-sm"
+              className="rounded-lg bg-zinc-950 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 sm:text-sm"
             >
               Open Terminal
             </Link>
@@ -304,25 +386,25 @@ export default function LandingPage() {
       </header>
 
       {/* Interactive Hero Canvas Section */}
-      <section className="relative overflow-hidden border-b border-zinc-200/90">
+      <section className="relative overflow-hidden border-b border-zinc-200/90 dark:border-zinc-800/90">
         <MarketBackdrop />
 
         <div className="relative z-10 mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
           <div className="grid grid-cols-1 items-start gap-12 lg:grid-cols-12 lg:gap-10">
             {/* Left Column: Thesis + Instant Ticker Jump */}
             <div className="lg:col-span-6 lg:pt-3">
-              <p className="font-mono text-xs font-medium uppercase tracking-[0.16em] text-zinc-500">
+              <p className="font-mono text-xs font-medium uppercase tracking-[0.16em] text-zinc-500 dark:text-zinc-400">
                 Indian Equity Relative Strength
               </p>
 
-              <h1 className="mt-4 text-4xl font-semibold tracking-tight text-zinc-950 sm:text-5xl sm:leading-[1.08]">
+              <h1 className="mt-4 text-4xl font-semibold tracking-tight text-zinc-950 dark:text-white sm:text-5xl sm:leading-[1.08]">
                 Measure real alpha against Nifty 50 and Sensex.
               </h1>
 
-              <p className="mt-5 max-w-lg text-base leading-relaxed text-zinc-600">
+              <p className="mt-5 max-w-lg text-base leading-relaxed text-zinc-600 dark:text-zinc-400">
                 A green candle means nothing if the index ran twice as fast.
                 Parline rebases any NSE or BSE ticker to a shared{" "}
-                <span className="font-mono font-medium text-zinc-950">
+                <span className="font-mono font-medium text-zinc-950 dark:text-zinc-100">
                   0.00%
                 </span>{" "}
                 par line so outperformance and decoupling show up immediately.
@@ -340,12 +422,12 @@ export default function LandingPage() {
                     onChange={(e) => setQuickSymbol(e.target.value)}
                     placeholder="Enter NSE ticker (e.g. TCS, TRENT, ZOMATO)"
                     aria-label="Enter NSE ticker to compare against Nifty 50"
-                    className="w-full rounded-lg border border-zinc-300 bg-white/95 px-4 py-3 font-mono text-sm text-zinc-950 placeholder:font-sans placeholder:text-zinc-400 focus:border-zinc-950 focus:outline-none"
+                    className="w-full rounded-lg border border-zinc-300 bg-white/95 px-4 py-3 font-mono text-sm text-zinc-950 placeholder:font-sans placeholder:text-zinc-400 focus:border-zinc-950 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-white dark:placeholder:text-zinc-500 dark:focus:border-zinc-300"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="shrink-0 rounded-lg bg-zinc-950 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
+                  className="shrink-0 rounded-lg bg-zinc-950 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
                 >
                   Compare Now
                 </button>
@@ -353,38 +435,35 @@ export default function LandingPage() {
 
               {/* Direct Clickable Ticker Jumps */}
               <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                <span className="text-zinc-500">Quick check:</span>
+                <span className="text-zinc-500 dark:text-zinc-400">
+                  Quick check:
+                </span>
                 {QUICK_TICKER_PICKS.map((ticker) => (
                   <Link
                     key={ticker}
-                    href={`/compare?benchmark=%5ENSEI&stocks=${ticker}.NS&tf=1D&baseline=open`}
-                    className="font-mono font-medium text-zinc-700 underline decoration-zinc-300 underline-offset-4 transition-colors hover:text-emerald-700 hover:decoration-emerald-500"
+                    href={buildCompareHref("^NSEI", [`${ticker}.NS`], "1D")}
+                    className="font-mono font-medium text-zinc-700 underline decoration-zinc-300 underline-offset-4 transition-colors hover:text-emerald-700 hover:decoration-emerald-500 dark:text-zinc-300 dark:decoration-zinc-700 dark:hover:text-emerald-400 dark:hover:decoration-emerald-400"
                   >
                     {ticker}
                   </Link>
                 ))}
               </div>
 
-              {/* Secondary Direct Action */}
-              <div className="mt-8 flex flex-wrap items-center gap-6 border-t border-zinc-200/80 pt-6 text-sm">
-                <Link
-                  href="/compare?benchmark=%5ENSEI&stocks=%5ENSEBANK%2C%5ECNXIT%2C%5ECNXAUTO&tf=5D&baseline=open"
-                  className="font-medium text-zinc-950 underline decoration-zinc-400 underline-offset-4 transition-colors hover:decoration-zinc-950"
-                >
-                  Explore Sector Rotation
-                </Link>
-                <span className="text-zinc-300">|</span>
-                <span className="text-xs text-zinc-500">
-                  Zero login · Live 25s SSE during 09:15–15:30 IST
-                </span>
+              {/* Secondary Status Note */}
+              <div className="mt-8 flex flex-wrap items-center gap-4 border-t border-zinc-200/80 pt-6 text-xs text-zinc-500 dark:border-zinc-800/80 dark:text-zinc-400">
+                <span>Zero login</span>
+                <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                <span>Live 25s SSE during 09:15–15:30 IST</span>
+                <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                <span>NSE &amp; BSE normalized curves</span>
               </div>
             </div>
 
             {/* Right Column: Live Interactive Relative-Strength Pulse Board */}
             <div className="lg:col-span-6">
-              <div className="overflow-hidden rounded-xl border border-zinc-900/15 bg-white/95 shadow-[0_14px_40px_-20px_rgba(9,9,11,0.18)] backdrop-blur-sm">
+              <div className="overflow-hidden rounded-xl border border-zinc-900/15 bg-white/95 shadow-[0_14px_40px_-20px_rgba(9,9,11,0.18)] backdrop-blur-sm dark:border-zinc-800 dark:bg-zinc-950/95 dark:shadow-[0_18px_50px_-22px_rgba(0,0,0,0.85)]">
                 {/* Interactive Basket Tabs */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50/80 px-4 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50/80 px-4 py-2.5 dark:border-zinc-800 dark:bg-zinc-900/70">
                   <div className="flex flex-wrap items-center gap-1">
                     {LIVE_BASKETS.map((basket) => {
                       const active = basket.id === activeBasket.id;
@@ -395,8 +474,8 @@ export default function LandingPage() {
                           onClick={() => setActiveBasketId(basket.id)}
                           className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                             active
-                              ? "bg-zinc-950 text-white"
-                              : "text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-950"
+                              ? "bg-zinc-950 text-white dark:bg-white dark:text-zinc-950"
+                              : "text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
                           }`}
                         >
                           {basket.shortLabel}
@@ -404,23 +483,23 @@ export default function LandingPage() {
                       );
                     })}
                   </div>
-                  <span className="font-mono text-[11px] font-medium text-zinc-500">
+                  <span className="font-mono text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
                     {activeBasket.timeframe} · vs {activeBasket.benchmarkLabel}
                   </span>
                 </div>
 
                 {/* Benchmark Strip */}
-                <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3 text-xs">
+                <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3 text-xs dark:border-zinc-800/80">
                   <div className="flex items-center gap-2.5">
-                    <span className="font-mono text-[11px] uppercase tracking-wider text-zinc-400">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
                       Benchmark Par
                     </span>
-                    <span className="font-semibold text-zinc-950">
+                    <span className="font-semibold text-zinc-950 dark:text-zinc-100">
                       {snapshot?.benchmark.label ?? activeBasket.benchmarkLabel}
                     </span>
                   </div>
                   <div className="flex items-center gap-3 font-mono tabular-nums">
-                    <span className="text-zinc-500">
+                    <span className="text-zinc-500 dark:text-zinc-400">
                       {snapshot
                         ? formatPrice(
                             snapshot.benchmark.latest_price,
@@ -431,8 +510,8 @@ export default function LandingPage() {
                     <span
                       className={`font-semibold ${
                         (snapshot?.benchmark.latest_return_pct ?? 0) >= 0
-                          ? "text-emerald-600"
-                          : "text-rose-600"
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-rose-600 dark:text-rose-400"
                       }`}
                     >
                       {snapshot
@@ -443,13 +522,13 @@ export default function LandingPage() {
                 </div>
 
                 {/* Live Interactive Diverging Alpha Rows + Sparklines */}
-                <div className="divide-y divide-zinc-100 px-5">
+                <div className="divide-y divide-zinc-100 px-5 dark:divide-zinc-800/80">
                   {pulseLoading && !snapshot ? (
                     <div className="space-y-4 py-7">
                       {[0, 1, 2].map((idx) => (
                         <div
                           key={idx}
-                          className="h-12 animate-pulse rounded-md bg-zinc-100"
+                          className="h-12 animate-pulse rounded-md bg-zinc-100 dark:bg-zinc-900"
                         />
                       ))}
                     </div>
@@ -474,15 +553,17 @@ export default function LandingPage() {
                           onMouseEnter={() => setHoveredStock(stock.symbol)}
                           onClick={() =>
                             router.push(
-                              `/compare?benchmark=${encodeURIComponent(
-                                activeBasket.benchmark
-                              )}&stocks=${encodeURIComponent(
-                                stock.symbol
-                              )}&tf=${activeBasket.timeframe}&baseline=open`
+                              buildCompareHref(
+                                activeBasket.benchmark,
+                                [stock.symbol],
+                                activeBasket.timeframe
+                              )
                             )
                           }
                           className={`group -mx-5 cursor-pointer px-5 py-4 transition-colors ${
-                            isFocused ? "bg-zinc-50" : "hover:bg-zinc-50/70"
+                            isFocused
+                              ? "bg-zinc-50 dark:bg-zinc-900/90"
+                              : "hover:bg-zinc-50/70 dark:hover:bg-zinc-900/60"
                           }`}
                         >
                           <div className="flex items-center justify-between gap-4">
@@ -496,11 +577,11 @@ export default function LandingPage() {
                                       : "bg-rose-500"
                                   }`}
                                 />
-                                <span className="text-sm font-semibold text-zinc-950">
+                                <span className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
                                   {stock.label}
                                 </span>
                               </div>
-                              <p className="mt-0.5 pl-4 font-mono text-xs tabular-nums text-zinc-500">
+                              <p className="mt-0.5 pl-4 font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
                                 {formatPrice(stock.latest_price, stock.symbol)}
                               </p>
                             </div>
@@ -517,7 +598,7 @@ export default function LandingPage() {
                                 <path
                                   d={sparkPath}
                                   stroke={
-                                    isPositiveAlpha ? "#059669" : "#E11D48"
+                                    isPositiveAlpha ? "#10B981" : "#F43F5E"
                                   }
                                   strokeWidth="1.75"
                                   strokeLinecap="round"
@@ -537,7 +618,7 @@ export default function LandingPage() {
                                     />
                                   )}
                                 </div>
-                                <div className="h-4 w-px bg-zinc-300" />
+                                <div className="h-4 w-px bg-zinc-300 dark:bg-zinc-700" />
                                 <div className="flex w-1/2 justify-start pl-0.5">
                                   {isPositiveAlpha && (
                                     <div
@@ -552,13 +633,13 @@ export default function LandingPage() {
                                 <p
                                   className={`text-sm font-semibold ${
                                     isPositiveAlpha
-                                      ? "text-emerald-600"
-                                      : "text-rose-600"
+                                      ? "text-emerald-600 dark:text-emerald-400"
+                                      : "text-rose-600 dark:text-rose-400"
                                   }`}
                                 >
                                   {formatSignedPct(stock.alpha_spread_pct)} α
                                 </p>
-                                <p className="text-[11px] text-zinc-500">
+                                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                                   {formatSignedPct(stock.latest_return_pct)} raw
                                 </p>
                               </div>
@@ -568,7 +649,7 @@ export default function LandingPage() {
                       );
                     })
                   ) : (
-                    <div className="py-10 text-center text-xs text-zinc-500">
+                    <div className="py-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
                       Live market feed warming up. Open the terminal to inspect
                       full curves.
                     </div>
@@ -576,7 +657,7 @@ export default function LandingPage() {
                 </div>
 
                 {/* Live Board Footer Strip */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 bg-zinc-950 px-5 py-3 text-xs text-zinc-300">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 bg-zinc-950 px-5 py-3 text-xs text-zinc-300 dark:border-zinc-800 dark:bg-zinc-900">
                   <p className="truncate">
                     {focusedStock ? (
                       <>
@@ -616,78 +697,446 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* Editorial Comparison Ledger (No Cards) */}
-      <section
-        id="baskets"
-        className="mx-auto w-full max-w-6xl flex-1 px-4 py-16 sm:px-6 lg:px-8"
-      >
-        <div className="flex flex-col justify-between gap-2 pb-6 sm:flex-row sm:items-end">
+      {/* Interactive Basket Workbench (Built to Scale to Browser-Saved Baskets) */}
+      <section className="mx-auto w-full max-w-6xl flex-1 px-4 py-16 sm:px-6 lg:px-8">
+        {/* Workbench Header + Filter Strip */}
+        <div className="flex flex-col justify-between gap-4 pb-6 md:flex-row md:items-end">
           <div>
-            <p className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-500">
-              Curated Comparisons
+            <p className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-500 dark:text-zinc-400">
+              Basket Workbench
             </p>
-            <h2 className="mt-1.5 text-2xl font-semibold tracking-tight text-zinc-950">
-              Jump straight into a comparison
+            <h2 className="mt-1.5 text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+              Inspect a basket or assemble your own
             </h2>
           </div>
-          <Link
-            href="/compare"
-            className="text-sm font-medium text-zinc-700 underline decoration-zinc-300 underline-offset-4 transition-colors hover:text-zinc-950 hover:decoration-zinc-950"
-          >
-            Build a custom basket
-          </Link>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Benchmark & Saved Filter Tabs */}
+            <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-xs dark:border-zinc-800 dark:bg-zinc-950">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "^NSEI", label: "Nifty 50" },
+                  { id: "^BSESN", label: "Sensex" },
+                  { id: "saved", label: "Saved (0)" },
+                ] as Array<{ id: BasketFilter; label: string }>
+              ).map((tab) => {
+                const active = !composerOpen && basketFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setComposerOpen(false);
+                      setBasketFilter(tab.id);
+                    }}
+                    className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                      active
+                        ? "bg-zinc-950 text-white dark:bg-white dark:text-zinc-950"
+                        : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setComposerOpen((prev) => !prev)}
+              className={`rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors ${
+                composerOpen
+                  ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950"
+                  : "border-zinc-900 bg-zinc-950 text-white hover:bg-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500"
+              }`}
+            >
+              {composerOpen ? "Close Composer" : "+ Custom Basket"}
+            </button>
+          </div>
         </div>
 
-        {/* Architectural Hairline Ledger Rows */}
-        <div className="border-t border-zinc-300">
-          {LIVE_BASKETS.map((basket, index) => (
-            <Link
-              key={basket.id}
-              href={basket.href}
-              className="group grid grid-cols-1 items-center gap-3 border-b border-zinc-200 py-5 transition-colors hover:bg-zinc-950 hover:px-4 hover:text-white sm:grid-cols-12 sm:gap-4"
-            >
-              <div className="flex items-baseline gap-4 sm:col-span-4">
-                <span className="font-mono text-xs text-zinc-400 group-hover:text-zinc-500">
-                  0{index + 1}
-                </span>
-                <div>
-                  <h3 className="text-base font-semibold tracking-tight text-zinc-950 group-hover:text-white">
-                    {basket.title}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-zinc-500 group-hover:text-zinc-400">
-                    {basket.thesis}
-                  </p>
-                </div>
-              </div>
+        {/* Two-Pane Architectural Workbench */}
+        <div className="grid grid-cols-1 overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950 lg:grid-cols-12">
+          {/* Left Rail: Interactive Basket Directory */}
+          <div className="border-b border-zinc-200 dark:border-zinc-800 lg:col-span-5 lg:border-r lg:border-b-0">
+            <div className="flex items-center justify-between border-b border-zinc-100 bg-zinc-50/70 px-5 py-2.5 font-mono text-[11px] uppercase tracking-wider text-zinc-500 dark:border-zinc-800/80 dark:bg-zinc-900/50 dark:text-zinc-400">
+              <span>
+                {basketFilter === "saved" ? "Local Saved Baskets" : "Directory"}
+              </span>
+              <span>
+                {basketFilter === "saved"
+                  ? "0 Stored"
+                  : `${filteredBaskets.length} Ready`}
+              </span>
+            </div>
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-zinc-700 group-hover:text-zinc-200 sm:col-span-4">
-                {basket.tickersDisplay.map((sym, i) => (
-                  <span key={sym} className="inline-flex items-center gap-3">
-                    <span>{sym}</span>
-                    {i < basket.tickersDisplay.length - 1 && (
-                      <span className="text-zinc-300 group-hover:text-zinc-700">
-                        /
+            {basketFilter === "saved" ? (
+              <div className="flex min-h-[280px] flex-col items-start justify-center px-6 py-10">
+                <p className="font-mono text-xs uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                  Browser Storage Slot
+                </p>
+                <h3 className="mt-2 text-base font-semibold text-zinc-950 dark:text-white">
+                  No saved baskets yet
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  Your custom NSE/BSE baskets will live right here in local
+                  browser storage—zero account required. Assemble one now to
+                  launch straight into the terminal.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setComposerOpen(true)}
+                  className="mt-5 rounded-lg bg-zinc-950 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+                >
+                  Open Custom Composer
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
+                {filteredBaskets.map((basket, index) => {
+                  const isSelected =
+                    !composerOpen && selectedWorkbenchBasket.id === basket.id;
+                  return (
+                    <button
+                      key={basket.id}
+                      type="button"
+                      onClick={() => handleSelectWorkbenchBasket(basket)}
+                      className={`group relative flex w-full items-start justify-between gap-4 px-5 py-4 text-left transition-colors ${
+                        isSelected
+                          ? "bg-zinc-950 text-white dark:bg-zinc-900"
+                          : "hover:bg-zinc-50 dark:hover:bg-zinc-900/50"
+                      }`}
+                    >
+                      {isSelected && (
+                        <span className="absolute inset-y-0 left-0 w-1 bg-emerald-500" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={`font-mono text-[11px] ${
+                              isSelected
+                                ? "text-zinc-400"
+                                : "text-zinc-400 dark:text-zinc-500"
+                            }`}
+                          >
+                            0{index + 1}
+                          </span>
+                          <span
+                            className={`text-sm font-semibold tracking-tight ${
+                              isSelected
+                                ? "text-white"
+                                : "text-zinc-950 dark:text-zinc-100"
+                            }`}
+                          >
+                            {basket.title}
+                          </span>
+                        </div>
+                        <p
+                          className={`mt-1 truncate pl-6 font-mono text-xs ${
+                            isSelected
+                              ? "text-zinc-300"
+                              : "text-zinc-500 dark:text-zinc-400"
+                          }`}
+                        >
+                          {basket.tickersDisplay.join(" / ")}
+                        </p>
+                      </div>
+
+                      <div className="shrink-0 text-right font-mono text-[11px]">
+                        <p
+                          className={
+                            isSelected
+                              ? "text-emerald-400"
+                              : "text-zinc-600 dark:text-zinc-400"
+                          }
+                        >
+                          {basket.benchmarkLabel}
+                        </p>
+                        <p
+                          className={
+                            isSelected
+                              ? "text-zinc-400"
+                              : "text-zinc-400 dark:text-zinc-500"
+                          }
+                        >
+                          {basket.timeframe}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Right Stage: Interactive Basket Inspector OR Custom Composer */}
+          <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-7">
+            {composerOpen ? (
+              /* Custom Basket Composer */
+              <div className="flex h-full flex-col justify-between gap-6">
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                      Custom Basket Composer
+                    </span>
+                    <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400">
+                      {customTickers.length} / {MAX_STOCKS} Instruments
+                    </span>
+                  </div>
+
+                  <h3 className="mt-2 text-xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+                    Assemble a normalized comparison
+                  </h3>
+
+                  {/* Benchmark + Window Row */}
+                  <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                        Benchmark Par (0.00%)
+                      </p>
+                      <div className="mt-2 inline-flex w-full rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+                        {[
+                          { symbol: "^NSEI", label: "Nifty 50" },
+                          { symbol: "^BSESN", label: "Sensex" },
+                        ].map((b) => (
+                          <button
+                            key={b.symbol}
+                            type="button"
+                            onClick={() => setCustomBenchmark(b.symbol)}
+                            className={`flex-1 rounded-md py-1.5 font-medium transition-colors ${
+                              customBenchmark === b.symbol
+                                ? "bg-zinc-950 text-white dark:bg-white dark:text-zinc-950"
+                                : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
+                            }`}
+                          >
+                            {b.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                        Session Window
+                      </p>
+                      <div className="mt-2 inline-flex w-full rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 font-mono text-xs dark:border-zinc-800 dark:bg-zinc-900">
+                        {TIMEFRAME_OPTIONS.map((tf) => (
+                          <button
+                            key={tf}
+                            type="button"
+                            onClick={() => setCustomTimeframe(tf)}
+                            className={`flex-1 rounded-md py-1.5 font-medium transition-colors ${
+                              customTimeframe === tf
+                                ? "bg-zinc-950 text-white dark:bg-white dark:text-zinc-950"
+                                : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
+                            }`}
+                          >
+                            {tf}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Add Ticker Form */}
+                  <form
+                    onSubmit={handleCustomTickerSubmit}
+                    className="mt-5 flex gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={customTickerInput}
+                      onChange={(e) => setCustomTickerInput(e.target.value)}
+                      disabled={customTickers.length >= MAX_STOCKS}
+                      placeholder={
+                        customTickers.length >= MAX_STOCKS
+                          ? "Maximum 3 tickers selected"
+                          : "Add NSE/BSE symbol (e.g. BAJFINANCE, CESC.BO)"
+                      }
+                      className="flex-1 rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 font-mono text-xs text-zinc-950 placeholder:font-sans placeholder:text-zinc-400 focus:border-zinc-950 focus:outline-none disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white dark:placeholder:text-zinc-500 dark:focus:border-zinc-300"
+                    />
+                    <button
+                      type="submit"
+                      disabled={
+                        customTickers.length >= MAX_STOCKS ||
+                        !customTickerInput.trim()
+                      }
+                      className="rounded-lg border border-zinc-200 bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-900 transition-colors hover:bg-zinc-200 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+                    >
+                      Add
+                    </button>
+                  </form>
+
+                  {/* Selected Tickers */}
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    {customTickers.map((sym) => (
+                      <span
+                        key={sym}
+                        className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-zinc-50 px-2.5 py-1 font-mono text-xs font-medium text-zinc-950 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                      >
+                        {stripExchangeSuffix(sym)}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCustomTicker(sym)}
+                          aria-label={`Remove ${sym}`}
+                          className="text-zinc-400 hover:text-rose-500"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    {customTickers.length === 0 && (
+                      <span className="text-xs text-zinc-400 dark:text-zinc-500">
+                        Pick up to 3 symbols below or type any NSE/BSE ticker.
                       </span>
                     )}
-                  </span>
-                ))}
-              </div>
+                  </div>
 
-              <div className="flex items-center justify-between gap-4 sm:col-span-4 sm:justify-end">
-                <div className="font-mono text-xs text-zinc-500 group-hover:text-zinc-400">
-                  vs {basket.benchmarkLabel} · {basket.timeframe}
+                  {/* Quick-Add Suggestions */}
+                  {customTickers.length < MAX_STOCKS && (
+                    <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                      <span className="text-zinc-400 dark:text-zinc-500">
+                        Quick add:
+                      </span>
+                      {BUILDER_SUGGESTIONS.filter(
+                        (s) => !customTickers.includes(`${s}.NS`)
+                      )
+                        .slice(0, 6)
+                        .map((sym) => (
+                          <button
+                            key={sym}
+                            type="button"
+                            onClick={() => handleAddCustomTicker(sym)}
+                            className="font-mono text-zinc-600 underline decoration-zinc-300 underline-offset-4 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:decoration-zinc-700 dark:hover:text-white"
+                          >
+                            +{sym}
+                          </button>
+                        ))}
+                    </div>
+                  )}
                 </div>
-                <span className="text-xs font-semibold uppercase tracking-wider text-zinc-950 underline decoration-zinc-300 underline-offset-4 group-hover:text-emerald-400 group-hover:decoration-emerald-400">
-                  Launch
-                </span>
+
+                {/* Launch Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-5 dark:border-zinc-800/80">
+                  <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Local saving coming soon — launches directly in terminal
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleLaunchCustomBasket}
+                    className="rounded-lg bg-zinc-950 px-5 py-2.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+                  >
+                    Launch Custom Basket
+                  </button>
+                </div>
               </div>
-            </Link>
-          ))}
+            ) : (
+              /* Selected Curated Basket Inspector */
+              <div className="flex h-full flex-col justify-between gap-6">
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      Benchmark: {selectedWorkbenchBasket.benchmarkLabel} (0.00%
+                      Par)
+                    </span>
+
+                    {/* Live Timeframe Override inside Inspector */}
+                    <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 font-mono text-xs dark:border-zinc-800 dark:bg-zinc-900">
+                      {TIMEFRAME_OPTIONS.map((tf) => (
+                        <button
+                          key={tf}
+                          type="button"
+                          onClick={() => setWorkbenchTimeframe(tf)}
+                          className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                            workbenchTimeframe === tf
+                              ? "bg-zinc-950 text-white dark:bg-white dark:text-zinc-950"
+                              : "text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
+                          }`}
+                        >
+                          {tf}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <h3 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+                    {selectedWorkbenchBasket.title}
+                  </h3>
+                  <p className="mt-2 max-w-xl text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
+                    {selectedWorkbenchBasket.thesis}
+                  </p>
+
+                  {/* Constituents Breakdown */}
+                  <div className="mt-6">
+                    <p className="font-mono text-[11px] uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                      Constituents (click any ticker to inspect solo)
+                    </p>
+                    <div className="mt-3 divide-y divide-zinc-100 border-y border-zinc-200 dark:divide-zinc-800/80 dark:border-zinc-800">
+                      {selectedWorkbenchBasket.stocks.map((sym, idx) => (
+                        <Link
+                          key={sym}
+                          href={buildCompareHref(
+                            selectedWorkbenchBasket.benchmark,
+                            [sym],
+                            workbenchTimeframe
+                          )}
+                          className="group flex items-center justify-between py-2.5 text-sm transition-colors hover:text-emerald-600 dark:hover:text-emerald-400"
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono text-xs text-zinc-400 dark:text-zinc-500">
+                              0{idx + 1}
+                            </span>
+                            <span className="font-semibold text-zinc-950 group-hover:text-emerald-600 dark:text-zinc-100 dark:group-hover:text-emerald-400">
+                              {selectedWorkbenchBasket.tickersDisplay[idx]}
+                            </span>
+                            <span className="font-mono text-xs text-zinc-400 dark:text-zinc-500">
+                              {sym}
+                            </span>
+                          </div>
+                          <span className="font-mono text-xs text-zinc-500 underline decoration-zinc-300 underline-offset-4 group-hover:text-emerald-600 group-hover:decoration-emerald-500 dark:text-zinc-400 dark:decoration-zinc-700 dark:group-hover:text-emerald-400">
+                            Inspect
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomBenchmark(selectedWorkbenchBasket.benchmark);
+                      setCustomTickers(selectedWorkbenchBasket.stocks);
+                      setCustomTimeframe(workbenchTimeframe);
+                      setComposerOpen(true);
+                    }}
+                    className="text-xs font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-4 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:decoration-zinc-700 dark:hover:text-white"
+                  >
+                    Customize this basket
+                  </button>
+
+                  <Link
+                    href={buildCompareHref(
+                      selectedWorkbenchBasket.benchmark,
+                      selectedWorkbenchBasket.stocks,
+                      workbenchTimeframe
+                    )}
+                    className="rounded-lg bg-zinc-950 px-5 py-2.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 sm:text-sm"
+                  >
+                    Launch {selectedWorkbenchBasket.title}
+                  </Link>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
       {/* High-Contrast Institutional Footer */}
-      <footer className="border-t border-zinc-900 bg-zinc-950 text-zinc-400">
+      <footer className="border-t border-zinc-900 bg-zinc-950 text-zinc-400 dark:border-zinc-800">
         <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
             {/* Brand Column */}

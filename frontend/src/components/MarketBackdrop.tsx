@@ -3,8 +3,10 @@
 import { useEffect, useRef } from "react";
 
 interface WaveConfig {
-  color: string;
-  alpha: number;
+  lightColor: string;
+  darkColor: string;
+  lightAlpha: number;
+  darkAlpha: number;
   amp: number;
   freq: number;
   speed: number;
@@ -15,8 +17,10 @@ interface WaveConfig {
 
 const WAVES: WaveConfig[] = [
   {
-    color: "16, 185, 129", // emerald
-    alpha: 0.22,
+    lightColor: "16, 185, 129",
+    darkColor: "52, 211, 153",
+    lightAlpha: 0.22,
+    darkAlpha: 0.28,
     amp: 34,
     freq: 0.0055,
     speed: 0.00055,
@@ -25,8 +29,10 @@ const WAVES: WaveConfig[] = [
     width: 1.5,
   },
   {
-    color: "225, 29, 72", // rose
-    alpha: 0.16,
+    lightColor: "225, 29, 72",
+    darkColor: "251, 113, 133",
+    lightAlpha: 0.16,
+    darkAlpha: 0.22,
     amp: 28,
     freq: 0.0048,
     speed: 0.00042,
@@ -35,8 +41,10 @@ const WAVES: WaveConfig[] = [
     width: 1.25,
   },
   {
-    color: "37, 99, 235", // cobalt
-    alpha: 0.15,
+    lightColor: "37, 99, 235",
+    darkColor: "96, 165, 250",
+    lightAlpha: 0.15,
+    darkAlpha: 0.2,
     amp: 22,
     freq: 0.0068,
     speed: 0.00065,
@@ -45,8 +53,10 @@ const WAVES: WaveConfig[] = [
     width: 1.25,
   },
   {
-    color: "9, 9, 11", // ink
-    alpha: 0.09,
+    lightColor: "9, 9, 11",
+    darkColor: "244, 244, 245",
+    lightAlpha: 0.09,
+    darkAlpha: 0.1,
     amp: 18,
     freq: 0.004,
     speed: 0.0003,
@@ -70,12 +80,21 @@ export default function MarketBackdrop() {
     let width = 0;
     let height = 0;
     let dpr = 1;
+    let isDark = document.documentElement.classList.contains("dark");
 
     const pointer = {
       x: -1000,
       y: -1000,
       active: false,
     };
+
+    const observer = new MutationObserver(() => {
+      isDark = document.documentElement.classList.contains("dark");
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
 
     const resize = () => {
       const parent = canvas.parentElement;
@@ -118,7 +137,9 @@ export default function MarketBackdrop() {
       const gridStep = 64;
 
       // Subtle architectural grid
-      ctx.strokeStyle = "rgba(9, 9, 11, 0.032)";
+      ctx.strokeStyle = isDark
+        ? "rgba(255, 255, 255, 0.04)"
+        : "rgba(9, 9, 11, 0.032)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let x = gridStep; x < width; x += gridStep) {
@@ -134,7 +155,9 @@ export default function MarketBackdrop() {
       // Dashed 0.00% par reference line
       ctx.save();
       ctx.setLineDash([4, 6]);
-      ctx.strokeStyle = "rgba(113, 113, 122, 0.22)";
+      ctx.strokeStyle = isDark
+        ? "rgba(161, 161, 170, 0.24)"
+        : "rgba(113, 113, 122, 0.22)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, parY + 0.5);
@@ -142,7 +165,7 @@ export default function MarketBackdrop() {
       ctx.stroke();
       ctx.restore();
 
-      // Normalized relative-strength market curves
+      // Normalized relative-strength curves
       for (const wave of WAVES) {
         ctx.beginPath();
         const step = 10;
@@ -156,9 +179,9 @@ export default function MarketBackdrop() {
           const harmonic3 =
             Math.sin(x * wave.freq * 0.45 + t * 0.6) * (wave.amp * 0.5);
 
-          let y = parY + height * wave.offsetY + harmonic1 + harmonic2 + harmonic3;
+          let y =
+            parY + height * wave.offsetY + harmonic1 + harmonic2 + harmonic3;
 
-          // Subtle magnetic deflection near cursor
           if (pointer.active) {
             const dx = x - pointer.x;
             const dist = Math.abs(dx);
@@ -176,7 +199,9 @@ export default function MarketBackdrop() {
           }
         }
 
-        ctx.strokeStyle = `rgba(${wave.color}, ${wave.alpha})`;
+        const rgb = isDark ? wave.darkColor : wave.lightColor;
+        const alpha = isDark ? wave.darkAlpha : wave.lightAlpha;
+        ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
         ctx.lineWidth = wave.width;
         ctx.stroke();
       }
@@ -185,7 +210,9 @@ export default function MarketBackdrop() {
       if (pointer.active) {
         ctx.save();
         ctx.setLineDash([3, 4]);
-        ctx.strokeStyle = "rgba(9, 9, 11, 0.16)";
+        ctx.strokeStyle = isDark
+          ? "rgba(255, 255, 255, 0.18)"
+          : "rgba(9, 9, 11, 0.16)";
         ctx.lineWidth = 1;
 
         ctx.beginPath();
@@ -196,21 +223,25 @@ export default function MarketBackdrop() {
         ctx.stroke();
         ctx.restore();
 
-        // Crosshair node
         const relPct = ((parY - pointer.y) / (height * 0.38)) * 3.5;
         const pctLabel = `${relPct >= 0 ? "+" : ""}${relPct.toFixed(2)}%`;
         const isPos = relPct >= 0;
 
         ctx.beginPath();
         ctx.arc(pointer.x, pointer.y, 3, 0, Math.PI * 2);
-        ctx.fillStyle = isPos ? "#059669" : "#E11D48";
+        ctx.fillStyle = isPos ? "#10B981" : "#F43F5E";
         ctx.fill();
 
-        // Floating axis readout chip
         const labelX = Math.min(pointer.x + 12, width - 74);
         const labelY = Math.max(pointer.y - 12, 22);
-        ctx.fillStyle = "rgba(9, 9, 11, 0.86)";
+        ctx.fillStyle = isDark
+          ? "rgba(24, 24, 27, 0.94)"
+          : "rgba(9, 9, 11, 0.88)";
         ctx.fillRect(labelX - 5, labelY - 12, 58, 18);
+        if (isDark) {
+          ctx.strokeStyle = "rgba(63, 63, 70, 0.9)";
+          ctx.strokeRect(labelX - 5, labelY - 12, 58, 18);
+        }
         ctx.fillStyle = isPos ? "#34D399" : "#FB7185";
         ctx.font = "500 10px ui-monospace, SFMono-Regular, monospace";
         ctx.fillText(pctLabel, labelX, labelY);
@@ -223,6 +254,7 @@ export default function MarketBackdrop() {
 
     return () => {
       window.cancelAnimationFrame(animationId);
+      observer.disconnect();
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", handlePointerMove);
       window.removeEventListener("mouseleave", handlePointerLeave);

@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
   --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
@@ -9,4 +11,10 @@ html,
 body {
   background-color: #fafafa;
   color: #09090b;
+}
+
+html.dark,
+html.dark body {
+  background-color: #09090b;
+  color: #fafafa;
 }
