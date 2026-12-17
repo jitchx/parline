@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import MarketBackdrop from "@/components/MarketBackdrop";
-import ParlineLogo from "@/components/ParlineLogo";
+import { ParlineBrand } from "@/components/ParlineLogo";
 import ThemeToggle from "@/components/ThemeToggle";
 import { API_BASE_URL, fetchComparison } from "@/lib/api";
 import { formatPrice, formatSignedPct, MAX_STOCKS } from "@/lib/format";
@@ -340,13 +340,10 @@ export default function LandingPage() {
       {/* Top Navigation — Minimal, Zero Redundancy */}
       <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-[#FAFAFA]/90 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#09090B]/90">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
-          <Link href="/" className="inline-flex items-center gap-2.5">
-            <ParlineLogo className="h-7 w-7 shrink-0" />
-            <span className="text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">
-              Parline
-            </span>
-          </Link>
-
+          <Link href="/" className="inline-flex items-center">
+         <ParlineBrand size="md" />
+       </Link>
+            
           <div className="flex items-center gap-3">
             {health && (
               <div className="hidden items-center gap-2 text-xs sm:inline-flex">
@@ -1141,12 +1138,7 @@ export default function LandingPage() {
           <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
             {/* Brand Column */}
             <div className="md:col-span-5">
-              <div className="flex items-center gap-2.5">
-                <ParlineLogo className="h-7 w-7 shrink-0" />
-                <span className="text-lg font-semibold tracking-tight text-white">
-                  Parline
-                </span>
-              </div>
+              <ParlineBrand size="md" forceDark />
               <p className="mt-4 max-w-sm text-sm leading-relaxed text-zinc-400">
                 Minimalist, zero-login relative-strength terminal for Indian
                 equities. Built to separate real stock outperformance from broad

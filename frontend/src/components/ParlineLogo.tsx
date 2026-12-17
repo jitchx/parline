@@ -1,46 +1,90 @@
 interface ParlineLogoProps {
   className?: string;
+  forceDark?: boolean;
+}
+
+interface ParlineBrandProps {
+  size?: "sm" | "md" | "lg";
+  forceDark?: boolean;
+  className?: string;
 }
 
 export default function ParlineLogo({
-  className = "h-6 w-6",
+  className = "h-6 w-8",
+  forceDark = false,
 }: ParlineLogoProps) {
   return (
     <svg
-      viewBox="0 0 28 28"
+      viewBox="0 0 36 24"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
       className={className}
     >
-      <rect
-        x="0.5"
-        y="0.5"
-        width="27"
-        height="27"
-        rx="6.5"
-        className="fill-zinc-950 stroke-zinc-950 dark:fill-zinc-900 dark:stroke-zinc-700"
-        strokeWidth="1"
-      />
-      {/* Dashed Par Baseline */}
+      {/* Solid Par Baseline */}
       <line
-        x1="5.5"
-        y1="15.5"
-        x2="22.5"
-        y2="15.5"
-        stroke="#71717A"
-        strokeWidth="1.5"
-        strokeDasharray="2 2"
+        x1="2"
+        y1="16.5"
+        x2="34"
+        y2="16.5"
+        stroke="#828282"
+        strokeWidth="1.6"
+        strokeLinecap="round"
       />
-      {/* Outperforming Stock Curve */}
+      {/* Dip-Below-Par -> Higher-Low -> Breakout Curve */}
       <path
-        d="M5.5 18.5L10.5 16L15 11.5L18.5 13L22.5 8"
-        stroke="#FAFAFA"
-        strokeWidth="2"
+        d="M2.2 16.2L9.4 18.8L17.8 11.4L23.2 13.8L33.4 4.8"
+        className={
+          forceDark
+            ? "stroke-white"
+            : "stroke-zinc-950 dark:stroke-white"
+        }
+        strokeWidth="2.2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="22.5" cy="8" r="2" fill="#FAFAFA" />
     </svg>
+  );
+}
+
+const SIZE_MAP = {
+  sm: { icon: "h-5 w-7", text: "text-lg" },
+  md: { icon: "h-6 w-8", text: "text-xl" },
+  lg: { icon: "h-7 w-9", text: "text-2xl" },
+};
+
+export function ParlineBrand({
+  size = "md",
+  forceDark = false,
+  className = "",
+}: ParlineBrandProps) {
+  const dims = SIZE_MAP[size];
+
+  return (
+    <span className={`inline-flex items-center gap-2 ${className}`}>
+      <ParlineLogo className={`${dims.icon} shrink-0`} forceDark={forceDark} />
+      <span
+        className={`${dims.text} font-normal tracking-[-0.03em] leading-none`}
+      >
+        <span
+          className={
+            forceDark
+              ? "text-zinc-400"
+              : "text-zinc-500 dark:text-zinc-400"
+          }
+        >
+          Par
+        </span>
+        <span
+          className={
+            forceDark
+              ? "font-medium text-white"
+              : "font-medium text-zinc-950 dark:text-white"
+          }
+        >
+          line
+        </span>
+      </span>
+    </span>
   );
 }
