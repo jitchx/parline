@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import ComparisonCards from "@/components/ComparisonCards";
 import ComparisonMatrix from "@/components/ComparisonMatrix";
@@ -15,10 +15,8 @@ import {
 } from "@/lib/api";
 import {
   BASKETS_UPDATED_EVENT,
-  deleteSavedBasket,
   getBenchmarkLabel,
   loadSavedBaskets,
-  saveCustomBasket,
   type SavedBasket,
 } from "@/lib/baskets";
 import { MAX_STOCKS } from "@/lib/format";
@@ -85,11 +83,8 @@ export default function ParlineDashboard() {
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
 
-  // Local browser saved baskets state
+  // Read-only browser-saved baskets synced from the landing page workbench
   const [savedBaskets, setSavedBaskets] = useState<SavedBasket[]>([]);
-  const [saveDrawerOpen, setSaveDrawerOpen] = useState<boolean>(false);
-  const [basketNameInput, setBasketNameInput] = useState<string>("");
-  const [justSavedName, setJustSavedName] = useState<string | null>(null);
 
   // 1. Hydrate initial query parameters from URL once on mount
   useEffect(() => {
@@ -126,7 +121,7 @@ export default function ParlineDashboard() {
     setInitialized(true);
   }, []);
 
-  // Sync browser-saved baskets
+  // Sync browser-saved baskets created/edited on the home page
   useEffect(() => {
     const sync = () => setSavedBaskets(loadSavedBaskets());
     sync();
@@ -221,37 +216,36 @@ export default function ParlineDashboard() {
   const instruments = useMemo(() => catalog?.instruments ?? [], [catalog]);
 
   const activePresetId = useMemo(() => {
-    const normalizedCurrent = stocks.map((s) => s.toUpperCase()).join(",");
-    const match = presets.find(
-      (preset) =>
-        preset.benchmark.toUpperCase() === benchmark.toUpperCase() &&
-        preset.stocks.map((s) => s.toUpperCase()).join(",") === normalizedCurrent
-    );
-    return match?.id ?? null;
-  }, [presets, benchmark, stocks]);
-
-  const activeSavedBasket = useMemo(() => {
     const normalizedCurrent = [...stocks]
       .map((s) => s.toUpperCase())
       .sort()
       .join(",");
-    return (
-      savedBaskets.find(
-        (b) =>
-          b.benchmark.toUpperCase() === benchmark.toUpperCase() &&
-          [...b.stocks]
-            .map((s) => s.toUpperCase())
-            .sort()
-            .join(",") === normalizedCurrent
-      ) ?? null
+    const match = presets.find(
+      (preset) =>
+        preset.benchmark.toUpperCase() === benchmark.toUpperCase() &&
+        [...preset.stocks]
+          .map((s) => s.toUpperCase())
+          .sort()
+          .join(",") === normalizedCurrent
     );
-  }, [savedBaskets, benchmark, stocks]);
+    return match?.id ?? null;
+  }, [presets, benchmark, stocks]);
 
-  useEffect(() => {
-    if (activeSavedBasket) {
-      setSaveDrawerOpen(false);
-    }
-  }, [activeSavedBasket]);
+  const activeSavedBasketId = useMemo(() => {
+    const normalizedCurrent = [...stocks]
+      .map((s) => s.toUpperCase())
+      .sort()
+      .join(",");
+    const match = savedBaskets.find(
+      (b) =>
+        b.benchmark.toUpperCase() === benchmark.toUpperCase() &&
+        [...b.stocks]
+          .map((s) => s.toUpperCase())
+          .sort()
+          .join(",") === normalizedCurrent
+    );
+    return match?.id ?? null;
+  }, [savedBaskets, benchmark, stocks]);
 
   const handleBenchmarkChange = useCallback((nextBench: string) => {
     const upper = nextBench.toUpperCase();
@@ -283,28 +277,6 @@ export default function ParlineDashboard() {
     setTimeframe(basket.timeframe);
     setBaseline(basket.baseline);
   }, []);
-
-  const handleDeleteSavedBasket = useCallback((id: string) => {
-    setSavedBaskets(deleteSavedBasket(id));
-  }, []);
-
-  const handleSaveCurrentBasket = (e: FormEvent) => {
-    e.preventDefault();
-    const saved = saveCustomBasket({
-      name: basketNameInput,
-      benchmark,
-      stocks,
-      timeframe,
-      baseline,
-    });
-    if (!saved) return;
-
-    setSavedBaskets(loadSavedBaskets());
-    setBasketNameInput("");
-    setSaveDrawerOpen(false);
-    setJustSavedName(saved.name);
-    setTimeout(() => setJustSavedName(null), 2200);
-  };
 
   const handleCopyShareLink = useCallback(async () => {
     try {
@@ -395,21 +367,6 @@ export default function ParlineDashboard() {
               Refresh
             </button>
 
-            {/* Save Custom Basket Button — hidden when already saved */}
-            {stocks.length > 0 && !activeSavedBasket && (
-              <button
-                type="button"
-                onClick={() => setSaveDrawerOpen((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  saveDrawerOpen
-                    ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950"
-                    : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-900"
-                }`}
-              >
-                Save Basket
-              </button>
-            )}
-
             {/* Shareable Link Button */}
             <button
               type="button"
@@ -420,49 +377,6 @@ export default function ParlineDashboard() {
             </button>
           </div>
         </header>
-
-        {/* Inline Save Named Basket Bar */}
-        {saveDrawerOpen && stocks.length > 0 && !activeSavedBasket && (
-          <form
-            onSubmit={handleSaveCurrentBasket}
-            className="flex flex-col gap-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-950 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <div className="flex flex-1 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-              <input
-                type="text"
-                autoFocus
-                maxLength={40}
-                value={basketNameInput}
-                onChange={(e) => setBasketNameInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setSaveDrawerOpen(false);
-                }}
-                placeholder="Name this basket (e.g. Core IT, Midcap Momentum)..."
-                className="w-full max-w-sm rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-950 focus:bg-white focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:bg-zinc-900"
-              />
-              <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                {stocks.map(stripSuffix).join(" / ")} · vs{" "}
-                {getBenchmarkLabel(benchmark)} · {timeframe}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSaveDrawerOpen(false)}
-                className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-900"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={!basketNameInput.trim()}
-                className="rounded-lg bg-zinc-950 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-40 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
-              >
-                Save to Browser
-              </button>
-            </div>
-          </form>
-        )}
 
         {/* Controls Section */}
         <section className="space-y-3">
@@ -584,44 +498,28 @@ export default function ParlineDashboard() {
             </div>
           )}
 
-          {/* Row 4: Browser-Saved Custom Baskets */}
+          {/* Row 4: Browser-Saved Custom Baskets (Switchers Only) */}
           {savedBaskets.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                 Saved
               </span>
               {savedBaskets.map((basket) => {
-                const isActive = basket.id === activeSavedBasket?.id;
+                const isActive = basket.id === activeSavedBasketId;
                 return (
-                  <div
+                  <button
                     key={basket.id}
-                    className={`inline-flex items-center overflow-hidden rounded-lg border text-xs font-medium transition-colors ${
+                    type="button"
+                    onClick={() => handleSelectSavedBasket(basket)}
+                    title={`${basket.stocks.map(stripSuffix).join(", ")} vs ${getBenchmarkLabel(basket.benchmark)} (${basket.timeframe})`}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
                       isActive
                         ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950"
-                        : "border-zinc-200 bg-white text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"
+                        : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-900"
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => handleSelectSavedBasket(basket)}
-                      title={`${basket.stocks.map(stripSuffix).join(", ")} vs ${getBenchmarkLabel(basket.benchmark)} (${basket.timeframe})`}
-                      className="px-2.5 py-1 transition-colors hover:opacity-80"
-                    >
-                      {basket.name}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteSavedBasket(basket.id)}
-                      aria-label={`Delete saved basket ${basket.name}`}
-                      className={`border-l px-1.5 py-1 text-[11px] transition-colors ${
-                        isActive
-                          ? "border-emerald-500/60 hover:bg-emerald-700 dark:border-emerald-600/40 dark:hover:bg-emerald-400"
-                          : "border-zinc-200 text-zinc-400 hover:bg-zinc-100 hover:text-rose-600 dark:border-zinc-800 dark:text-zinc-500 dark:hover:bg-zinc-900 dark:hover:text-rose-400"
-                      }`}
-                    >
-                      ×
-                    </button>
-                  </div>
+                    {basket.name}
+                  </button>
                 );
               })}
             </div>
