@@ -230,17 +230,28 @@ export default function ParlineDashboard() {
     return match?.id ?? null;
   }, [presets, benchmark, stocks]);
 
-  const activeSavedBasketId = useMemo(() => {
-    const normalizedCurrent = stocks.map((s) => s.toUpperCase()).join(",");
-    const match = savedBaskets.find(
-      (b) =>
-        b.benchmark.toUpperCase() === benchmark.toUpperCase() &&
-        b.stocks.map((s) => s.toUpperCase()).join(",") === normalizedCurrent &&
-        b.timeframe === timeframe &&
-        b.baseline === baseline
+  const activeSavedBasket = useMemo(() => {
+    const normalizedCurrent = [...stocks]
+      .map((s) => s.toUpperCase())
+      .sort()
+      .join(",");
+    return (
+      savedBaskets.find(
+        (b) =>
+          b.benchmark.toUpperCase() === benchmark.toUpperCase() &&
+          [...b.stocks]
+            .map((s) => s.toUpperCase())
+            .sort()
+            .join(",") === normalizedCurrent
+      ) ?? null
     );
-    return match?.id ?? null;
-  }, [savedBaskets, benchmark, stocks, timeframe, baseline]);
+  }, [savedBaskets, benchmark, stocks]);
+
+  useEffect(() => {
+    if (activeSavedBasket) {
+      setSaveDrawerOpen(false);
+    }
+  }, [activeSavedBasket]);
 
   const handleBenchmarkChange = useCallback((nextBench: string) => {
     const upper = nextBench.toUpperCase();
@@ -384,19 +395,20 @@ export default function ParlineDashboard() {
               Refresh
             </button>
 
-            {/* Save Custom Basket Button */}
-            <button
-              type="button"
-              disabled={stocks.length === 0}
-              onClick={() => setSaveDrawerOpen((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
-                saveDrawerOpen
-                  ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950"
-                  : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-900"
-              }`}
-            >
-              {justSavedName ? `Saved "${justSavedName}"` : "Save Basket"}
-            </button>
+            {/* Save Custom Basket Button — hidden when already saved */}
+            {stocks.length > 0 && !activeSavedBasket && (
+              <button
+                type="button"
+                onClick={() => setSaveDrawerOpen((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  saveDrawerOpen
+                    ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950"
+                    : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-900"
+                }`}
+              >
+                Save Basket
+              </button>
+            )}
 
             {/* Shareable Link Button */}
             <button
@@ -410,7 +422,7 @@ export default function ParlineDashboard() {
         </header>
 
         {/* Inline Save Named Basket Bar */}
-        {saveDrawerOpen && stocks.length > 0 && (
+        {saveDrawerOpen && stocks.length > 0 && !activeSavedBasket && (
           <form
             onSubmit={handleSaveCurrentBasket}
             className="flex flex-col gap-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-950 sm:flex-row sm:items-center sm:justify-between"
@@ -426,7 +438,7 @@ export default function ParlineDashboard() {
                   if (e.key === "Escape") setSaveDrawerOpen(false);
                 }}
                 placeholder="Name this basket (e.g. Core IT, Midcap Momentum)..."
-                className="w-full max-w-sm rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-950 focus:bg-white focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-white dark:placeholder:text-zinc-500 dark:focus:border-zinc-400"
+                className="w-full max-w-sm rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-950 focus:bg-white focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:bg-zinc-900"
               />
               <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
                 {stocks.map(stripSuffix).join(" / ")} · vs{" "}
@@ -579,7 +591,7 @@ export default function ParlineDashboard() {
                 Saved
               </span>
               {savedBaskets.map((basket) => {
-                const isActive = basket.id === activeSavedBasketId;
+                const isActive = basket.id === activeSavedBasket?.id;
                 return (
                   <div
                     key={basket.id}

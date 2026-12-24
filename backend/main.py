@@ -84,6 +84,15 @@ def parse_stock_list(stocks_param: str) -> list[str]:
 def format_ist_timestamp(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, tz=IST).strftime("%Y-%m-%d %H:%M:%S IST")
 
+def _is_snapshot_complete(snapshot_dict: dict, expected_stocks: list[str]) -> bool:
+    """Verify benchmark and every requested stock have valid return data."""
+    bench = snapshot_dict.get("benchmark") or {}
+    if bench.get("latest_return_pct") is None:
+        return False
+    stock_items = snapshot_dict.get("stocks") or []
+    if len(stock_items) != len(expected_stocks):
+        return False
+    return all(item.get("latest_return_pct") is not None for item in stock_items)
 
 async def build_comparison_payload(
     benchmark: str,
@@ -109,12 +118,14 @@ async def build_comparison_payload(
         baseline_mode=baseline,
     )
 
-    # After hours: serve recent disk replay immediately to avoid redundant Yahoo calls
+    # After hours: serve recent complete disk replay immediately
     if not is_live_session:
         cached_replay = replay_store.load_snapshot(
             session_key, max_age_sec=CLOSED_REPLAY_TTL_SEC
         )
-        if cached_replay is not None:
+        if cached_replay is not None and _is_snapshot_complete(
+            cached_replay["snapshot"], stock_syms
+        ):
             saved_at = float(cached_replay.get("saved_at", time.time()))
             return {
                 "meta": {
@@ -167,14 +178,36 @@ async def build_comparison_payload(
     )
     snapshot_dict = snapshot.to_dict()
 
-    # Persist valid snapshots for after-hours replay and outage resilience
-    replay_store.save_snapshot(
-        session_key=session_key,
-        snapshot_dict=snapshot_dict,
-        market_status=clock["market_status"],
-    )
+    is_complete = _is_snapshot_complete(snapshot_dict, stock_syms)
 
-    any_stale = any(res.stale for res in fetched.values())
+    # Persist only complete snapshots so partial upstream failures never poison disk cache
+    if is_complete:
+        replay_store.save_snapshot(
+            session_key=session_key,
+            snapshot_dict=snapshot_dict,
+            market_status=clock["market_status"],
+        )
+    elif not is_live_session:
+        fallback_replay = replay_store.load_snapshot(session_key, max_age_sec=None)
+        if fallback_replay is not None and _is_snapshot_complete(
+            fallback_replay["snapshot"], stock_syms
+        ):
+            saved_at = float(fallback_replay.get("saved_at", time.time()))
+            return {
+                "meta": {
+                    "market_status": clock["market_status"],
+                    "mode": "replay",
+                    "timeframe": timeframe,
+                    "baseline_mode": baseline,
+                    "last_updated_ist": format_ist_timestamp(saved_at),
+                    "last_updated_epoch": saved_at,
+                    "stale": True,
+                    "source": "replay_fallback",
+                },
+                "snapshot": fallback_replay["snapshot"],
+            }
+
+    any_stale = (not is_complete) or any(res.stale for res in fetched.values())
     latest_fetch = max(res.fetched_at for res in fetched.values())
 
     return {

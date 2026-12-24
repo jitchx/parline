@@ -207,6 +207,13 @@ def build_plain_takeaway(
             if benchmark.latest_return_pct < 0
             else "flat"
         )
+        if stocks:
+            missing = ", ".join(s.label for s in stocks)
+            return (
+                f"{benchmark.label} is {direction} at "
+                f"{format_signed_pct(benchmark.latest_return_pct)} — "
+                f"intraday quotes temporarily unavailable for {missing}."
+            )
         return (
             f"{benchmark.label} is {direction} at "
             f"{format_signed_pct(benchmark.latest_return_pct)} — add up to 3 stocks to compare."

@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal, Optional
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import httpx
 
-from core.aligner import RawSeries, clean_raw_points
+from core.aligner import RawPoint, RawSeries, clean_raw_points
 
+logger = logging.getLogger("parline.yahoo")
+
+IST = ZoneInfo("Asia/Kolkata")
 Timeframe = Literal["1D", "5D", "1M"]
 
 TIMEFRAME_CONFIG: dict[Timeframe, tuple[str, str, int]] = {
@@ -35,6 +41,18 @@ DEFAULT_HEADERS = {
 }
 
 
+def _slice_latest_ist_session(points: list[RawPoint]) -> list[RawPoint]:
+    """Keep only bars from the most recent IST trading date in a multi-day series."""
+    if not points:
+        return []
+    latest_date = datetime.fromtimestamp(points[-1].timestamp, tz=IST).date()
+    return [
+        pt
+        for pt in points
+        if datetime.fromtimestamp(pt.timestamp, tz=IST).date() == latest_date
+    ]
+
+
 @dataclass(frozen=True)
 class FetchResult:
     """Wrapper holding the parsed RawSeries plus cache/freshness metadata."""
@@ -52,14 +70,15 @@ class YahooAdapterError(RuntimeError):
 class YahooFinanceAdapter:
     """
     Async Yahoo Finance v8 chart fetcher with TTL caching, single-flight
-    request deduplication, and stale-while-error fallback.
+    request deduplication, concurrency throttling, and stale-while-error fallback.
     """
 
-    def __init__(self, timeout_sec: float = 10.0) -> None:
+    def __init__(self, timeout_sec: float = 10.0, max_concurrency: int = 2) -> None:
         self._timeout = timeout_sec
         self._client: Optional[httpx.AsyncClient] = None
         self._cache: dict[tuple[str, Timeframe], tuple[float, RawSeries]] = {}
         self._inflight: dict[tuple[str, Timeframe], asyncio.Task[RawSeries]] = {}
+        self._sem = asyncio.Semaphore(max_concurrency)
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -93,11 +112,11 @@ class YahooFinanceAdapter:
         cache_key = (clean_symbol, timeframe)
         now = time.time()
 
-        # 1. Serve fresh cache immediately
+        # 1. Serve fresh non-empty cache immediately
         cached = self._cache.get(cache_key)
         if not force_refresh and cached is not None:
             fetched_at, cached_series = cached
-            if (now - fetched_at) < ttl:
+            if cached_series.points and (now - fetched_at) < ttl:
                 return FetchResult(
                     series=cached_series,
                     fetched_at=fetched_at,
@@ -114,16 +133,25 @@ class YahooFinanceAdapter:
         try:
             series = await task
             fetched_at = time.time()
-            self._cache[cache_key] = (fetched_at, series)
+            # Never cache empty responses so transient upstream hiccups self-heal
+            if series.points:
+                self._cache[cache_key] = (fetched_at, series)
+            elif cached is not None and cached[1].points:
+                return FetchResult(
+                    series=cached[1],
+                    fetched_at=cached[0],
+                    from_cache=True,
+                    stale=True,
+                )
             return FetchResult(
                 series=series,
                 fetched_at=fetched_at,
                 from_cache=False,
-                stale=False,
+                stale=not bool(series.points),
             )
         except Exception as exc:
             # 3. Graceful degradation: return stale cached series if we have one
-            if cached is not None:
+            if cached is not None and cached[1].points:
                 fetched_at, cached_series = cached
                 return FetchResult(
                     series=cached_series,
@@ -154,6 +182,7 @@ class YahooFinanceAdapter:
         output: dict[str, FetchResult] = {}
         for sym, res in zip(unique_symbols, results):
             if isinstance(res, Exception):
+                logger.warning("Upstream fetch failed for %s (%s): %s", sym, timeframe, res)
                 output[sym] = FetchResult(
                     series=RawSeries(symbol=sym, previous_close=None, points=[]),
                     fetched_at=time.time(),
@@ -164,8 +193,12 @@ class YahooFinanceAdapter:
                 output[sym] = res
         return output
 
-    async def _fetch_upstream(self, symbol: str, timeframe: Timeframe) -> RawSeries:
-        yf_range, yf_interval, _ = TIMEFRAME_CONFIG[timeframe]
+    async def _request_chart(
+        self,
+        symbol: str,
+        yf_range: str,
+        yf_interval: str,
+    ) -> RawSeries:
         encoded_symbol = quote(symbol, safe="")
         params = {
             "range": yf_range,
@@ -176,21 +209,51 @@ class YahooFinanceAdapter:
         client = await self._get_client()
         last_error: Optional[Exception] = None
 
-        for host in YAHOO_HOSTS:
-            url = f"{host}/v8/finance/chart/{encoded_symbol}"
-            try:
-                resp = await client.get(url, params=params)
-                if resp.status_code == 429 or resp.status_code >= 500:
-                    last_error = RuntimeError(f"HTTP {resp.status_code} from {host}")
-                    continue
-                resp.raise_for_status()
-                payload = resp.json()
-                return self._parse_chart_payload(symbol, payload)
-            except Exception as exc:
-                last_error = exc
-                continue
+        async with self._sem:
+            for attempt in range(2):
+                for host in YAHOO_HOSTS:
+                    url = f"{host}/v8/finance/chart/{encoded_symbol}"
+                    try:
+                        resp = await client.get(url, params=params)
+                        if resp.status_code == 429 or resp.status_code >= 500:
+                            last_error = RuntimeError(
+                                f"HTTP {resp.status_code} from {host}"
+                            )
+                            await asyncio.sleep(0.5 * (attempt + 1))
+                            continue
+                        resp.raise_for_status()
+                        payload = resp.json()
+                        return self._parse_chart_payload(symbol, payload)
+                    except Exception as exc:
+                        last_error = exc
+                        continue
+
+                if attempt == 0:
+                    await asyncio.sleep(0.8)
 
         raise YahooAdapterError(f"All Yahoo hosts failed for {symbol}: {last_error}")
+
+    async def _fetch_upstream(self, symbol: str, timeframe: Timeframe) -> RawSeries:
+        yf_range, yf_interval, _ = TIMEFRAME_CONFIG[timeframe]
+        series = await self._request_chart(symbol, yf_range, yf_interval)
+
+        # Fallback: Yahoo sometimes returns empty 1d/1m bars after hours or on holidays.
+        # Pull 5d/5m and slice the latest IST trading session so replay still renders.
+        if timeframe == "1D" and not series.points:
+            logger.info(
+                "Empty 1d/1m response for %s; falling back to latest IST session from 5d/5m",
+                symbol,
+            )
+            fallback = await self._request_chart(symbol, "5d", "5m")
+            latest_day_points = _slice_latest_ist_session(fallback.points)
+            if latest_day_points:
+                return RawSeries(
+                    symbol=symbol,
+                    previous_close=series.previous_close or fallback.previous_close,
+                    points=latest_day_points,
+                )
+
+        return series
 
     @staticmethod
     def _parse_chart_payload(symbol: str, payload: dict) -> RawSeries:
@@ -227,29 +290,3 @@ class YahooFinanceAdapter:
             previous_close=previous_close,
             points=points,
         )
-
-
-async def _smoke_test() -> None:
-    """Quick CLI check: fetch Nifty 50 + TCS and run them through Parline's math engine."""
-    from core.aligner import build_aligned_grid
-    from core.math_engine import compute_parline_snapshot
-
-    adapter = YahooFinanceAdapter()
-    try:
-        data = await adapter.fetch_many(["^NSEI", "TCS.NS", "RELIANCE.NS"], timeframe="1D")
-        grid = build_aligned_grid(
-            benchmark=data["^NSEI"].series,
-            stocks=[data["TCS.NS"].series, data["RELIANCE.NS"].series],
-        )
-        snap = compute_parline_snapshot(grid, baseline_mode="open")
-        print(f"Points aligned : {len(snap.timestamps)}")
-        print(f"Benchmark      : {snap.benchmark.label} ({snap.benchmark.latest_return_pct}%)")
-        for s in snap.stocks:
-            print(f"  - {s.label:<10} : {s.latest_return_pct}% | {s.plain_badge}")
-        print(f"Takeaway       : {snap.takeaway}")
-    finally:
-        await adapter.close()
-
-
-if __name__ == "__main__":
-    asyncio.run(_smoke_test())
