@@ -40,8 +40,46 @@ interface ScrubReadout {
 
 interface ManagedSeries {
   symbol: string;
+  stockIndex: number;
   isBenchmark: boolean;
   api: ISeriesApi<"Line">;
+}
+
+function resolveStockStroke(index: number, isDark: boolean): string {
+  if (index === 0 && isDark) return "#FAFAFA";
+  return getStockColor(index);
+}
+
+function getChartThemeOptions(isDark: boolean) {
+  return {
+    layout: {
+      background: {
+        type: ColorType.Solid,
+        color: isDark ? "#09090B" : "#FFFFFF",
+      },
+      textColor: isDark ? "#A1A1AA" : "#52525B",
+    },
+    grid: {
+      vertLines: { color: isDark ? "#18181B" : "#F4F4F5" },
+      horzLines: { color: isDark ? "#18181B" : "#F4F4F5" },
+    },
+    crosshair: {
+      vertLine: {
+        color: isDark ? "#52525B" : "#A1A1AA",
+        labelBackgroundColor: isDark ? "#FAFAFA" : "#09090B",
+      },
+      horzLine: {
+        color: isDark ? "#3F3F46" : "#D4D4D8",
+        labelBackgroundColor: isDark ? "#FAFAFA" : "#09090B",
+      },
+    },
+    rightPriceScale: {
+      borderColor: isDark ? "#27272A" : "#E4E4E7",
+    },
+    timeScale: {
+      borderColor: isDark ? "#27272A" : "#E4E4E7",
+    },
+  };
 }
 
 function buildSeriesData(
@@ -102,54 +140,53 @@ export default function ParlineChart({
   const lastViewKeyRef = useRef<string>("");
 
   const [scrub, setScrub] = useState<ScrubReadout | null>(null);
+  const [isDark, setIsDark] = useState<boolean>(false);
 
   useEffect(() => {
     timeframeRef.current = timeframe;
   }, [timeframe]);
 
-  // 1. Initialize chart instance once on mount
+  // 1. Initialize chart instance & observe dark/light class changes live
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    const initialDark = document.documentElement.classList.contains("dark");
+    setIsDark(initialDark);
+    const theme = getChartThemeOptions(initialDark);
+
     const chart = createChart(container, {
       autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: "#FFFFFF" },
-        textColor: "#52525B",
+        ...theme.layout,
         fontFamily:
           "var(--font-geist-sans), -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 12,
         attributionLogo: true,
       },
-      grid: {
-        vertLines: { color: "#F4F4F5" },
-        horzLines: { color: "#F4F4F5" },
-      },
+      grid: theme.grid,
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: {
-          color: "#A1A1AA",
+          ...theme.crosshair.vertLine,
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#09090B",
         },
         horzLine: {
-          color: "#D4D4D8",
+          ...theme.crosshair.horzLine,
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#09090B",
         },
       },
       rightPriceScale: {
-        borderColor: "#E4E4E7",
+        ...theme.rightPriceScale,
         scaleMargins: {
           top: 0.14,
           bottom: 0.14,
         },
       },
       timeScale: {
-        borderColor: "#E4E4E7",
+        ...theme.timeScale,
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 5,
@@ -218,7 +255,28 @@ export default function ParlineChart({
     chart.subscribeCrosshairMove(handleCrosshairMove);
     chartRef.current = chart;
 
+    const observer = new MutationObserver(() => {
+      const nextDark = document.documentElement.classList.contains("dark");
+      setIsDark(nextDark);
+      const nextTheme = getChartThemeOptions(nextDark);
+      chart.applyOptions(nextTheme);
+
+      for (const item of seriesMapRef.current) {
+        if (!item.isBenchmark) {
+          item.api.applyOptions({
+            color: resolveStockStroke(item.stockIndex, nextDark),
+          });
+        }
+      }
+    });
+
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+
     return () => {
+      observer.disconnect();
       chart.unsubscribeCrosshairMove(handleCrosshairMove);
       chart.remove();
       chartRef.current = null;
@@ -266,6 +324,7 @@ export default function ParlineChart({
       return;
     }
 
+    const currentDark = document.documentElement.classList.contains("dark");
     const managed: ManagedSeries[] = [];
 
     const benchSeries = chart.addSeries(LineSeries, {
@@ -285,7 +344,7 @@ export default function ParlineChart({
 
     benchSeries.createPriceLine({
       price: 0,
-      color: "#A1A1AA",
+      color: currentDark ? "#52525B" : "#A1A1AA",
       lineWidth: 1,
       lineStyle: LineStyle.Dotted,
       axisLabelVisible: true,
@@ -294,13 +353,14 @@ export default function ParlineChart({
 
     managed.push({
       symbol: snapshot.benchmark.symbol,
+      stockIndex: -1,
       isBenchmark: true,
       api: benchSeries,
     });
 
     snapshot.stocks.forEach((stock: SeriesStats, idx: number) => {
       const stockSeries = chart.addSeries(LineSeries, {
-        color: getStockColor(idx),
+        color: resolveStockStroke(idx, currentDark),
         lineWidth: 2,
         lineStyle: LineStyle.Solid,
         priceLineVisible: false,
@@ -316,6 +376,7 @@ export default function ParlineChart({
 
       managed.push({
         symbol: stock.symbol,
+        stockIndex: idx,
         isBenchmark: false,
         api: stockSeries,
       });
@@ -377,7 +438,7 @@ export default function ParlineChart({
       items.push({
         symbol: stock.symbol,
         label: stock.label,
-        color: getStockColor(idx),
+        color: resolveStockStroke(idx, isDark),
         dashed: false,
         price: activeStockPrice,
         anchorPrice: stock.anchor_price,
@@ -387,14 +448,14 @@ export default function ParlineChart({
     });
 
     return items;
-  }, [snapshot, scrub]);
+  }, [snapshot, scrub, isDark]);
 
   const hasData = Boolean(snapshot && snapshot.timestamps.length > 0);
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white">
+    <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
       {/* Live & Scrubbed Price + Return Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-zinc-100 px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-zinc-100 px-4 py-3 dark:border-zinc-800/80 sm:px-5">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           {legendItems.map((item) => (
             <div
@@ -409,21 +470,23 @@ export default function ParlineChart({
                     : `2.5px solid ${item.color}`,
                 }}
               />
-              <span className="font-semibold text-zinc-950">{item.label}</span>
-              <span className="font-mono text-xs tabular-nums text-zinc-500">
+              <span className="font-semibold text-zinc-950 dark:text-zinc-50">
+                {item.label}
+              </span>
+              <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
                 {formatPrice(item.price, item.symbol)}
               </span>
-              <span className="font-mono font-medium tabular-nums text-zinc-900">
+              <span className="font-mono font-medium tabular-nums text-zinc-900 dark:text-zinc-100">
                 {formatSignedPct(item.returnPct)}
               </span>
               {item.alphaPct !== null && (
                 <span
                   className={`font-mono text-[11px] tabular-nums ${
                     item.alphaPct > 0.15
-                      ? "text-emerald-700"
+                      ? "text-emerald-700 dark:text-emerald-400"
                       : item.alphaPct < -0.15
-                        ? "text-rose-700"
-                        : "text-zinc-500"
+                        ? "text-rose-700 dark:text-rose-400"
+                        : "text-zinc-500 dark:text-zinc-400"
                   }`}
                 >
                   ({formatSignedPct(item.alphaPct)} α)
@@ -433,9 +496,9 @@ export default function ParlineChart({
           ))}
         </div>
 
-        <div className="flex items-center gap-3 font-mono text-xs tabular-nums text-zinc-500">
+        <div className="flex items-center gap-3 font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
           {scrub ? (
-            <span className="rounded bg-zinc-900 px-2 py-0.5 text-[11px] text-white">
+            <span className="rounded bg-zinc-900 px-2 py-0.5 text-[11px] text-white dark:bg-zinc-100 dark:text-zinc-950">
               {formatIstTooltipTime(scrub.timestamp, timeframe)}
             </span>
           ) : snapshot ? (
@@ -455,14 +518,16 @@ export default function ParlineChart({
         <div ref={containerRef} className="h-full w-full" />
 
         {loading && !hasData && (
-          <div className="absolute inset-0 flex items-center justify-center bg-white/80">
-            <p className="text-sm text-zinc-500">Loading market curves...</p>
+          <div className="absolute inset-0 flex items-center justify-center bg-white/80 dark:bg-zinc-950/80">
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              Loading market curves...
+            </p>
           </div>
         )}
 
         {!loading && !hasData && (
-          <div className="absolute inset-0 flex items-center justify-center bg-white">
-            <p className="text-sm text-zinc-500">
+          <div className="absolute inset-0 flex items-center justify-center bg-white dark:bg-zinc-950">
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
               No session points available for this selection.
             </p>
           </div>
@@ -471,9 +536,9 @@ export default function ParlineChart({
 
       {/* Bottom Anchor & Axis Context Strip */}
       {snapshot && (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-zinc-100 bg-zinc-50/60 px-4 py-2 text-[11px] text-zinc-500 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-zinc-100 bg-zinc-50/60 px-4 py-2 text-[11px] text-zinc-500 dark:border-zinc-800/80 dark:bg-zinc-900/50 dark:text-zinc-400 sm:px-5">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
-            <span className="font-sans font-medium text-zinc-600">
+            <span className="font-sans font-medium text-zinc-600 dark:text-zinc-300">
               0.00% Anchors:
             </span>
             <span>

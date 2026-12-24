@@ -8,6 +8,14 @@ import MarketBackdrop from "@/components/MarketBackdrop";
 import { ParlineBrand } from "@/components/ParlineLogo";
 import ThemeToggle from "@/components/ThemeToggle";
 import { API_BASE_URL, fetchComparison } from "@/lib/api";
+import {
+  BASKETS_UPDATED_EVENT,
+  deleteSavedBasket,
+  getBenchmarkLabel,
+  loadSavedBaskets,
+  saveCustomBasket,
+  type SavedBasket,
+} from "@/lib/baskets";
 import { formatPrice, formatSignedPct, MAX_STOCKS } from "@/lib/format";
 import type { ComparisonPayload, SeriesStats, Timeframe } from "@/lib/types";
 
@@ -29,6 +37,7 @@ interface LiveBasket {
   timeframe: Timeframe;
   thesis: string;
   href: string;
+  isSaved?: boolean;
 }
 
 type BasketFilter = "all" | "^NSEI" | "^BSESN" | "saved";
@@ -165,6 +174,23 @@ function buildCompareHref(
   return `/compare?${params.toString()}`;
 }
 
+function toLiveBasket(saved: SavedBasket): LiveBasket {
+  const benchmarkLabel = getBenchmarkLabel(saved.benchmark);
+  return {
+    id: saved.id,
+    shortLabel: saved.name,
+    title: saved.name,
+    benchmark: saved.benchmark,
+    benchmarkLabel,
+    stocks: saved.stocks,
+    tickersDisplay: saved.stocks.map(stripExchangeSuffix),
+    timeframe: saved.timeframe,
+    thesis: `Saved in this browser · normalized against ${benchmarkLabel}`,
+    href: buildCompareHref(saved.benchmark, saved.stocks, saved.timeframe),
+    isSaved: true,
+  };
+}
+
 export default function LandingPage() {
   const router = useRouter();
 
@@ -179,7 +205,8 @@ export default function LandingPage() {
   const [hoveredStock, setHoveredStock] = useState<string | null>(null);
   const [quickSymbol, setQuickSymbol] = useState<string>("");
 
-  // Lower Basket Workbench State
+  // Lower Basket Workbench + Local Storage Baskets State
+  const [savedBaskets, setSavedBaskets] = useState<SavedBasket[]>([]);
   const [basketFilter, setBasketFilter] = useState<BasketFilter>("all");
   const [selectedWorkbenchId, setSelectedWorkbenchId] = useState<string>(
     LIVE_BASKETS[0].id
@@ -188,6 +215,7 @@ export default function LandingPage() {
     LIVE_BASKETS[0].timeframe
   );
   const [composerOpen, setComposerOpen] = useState<boolean>(false);
+  const [customBasketName, setCustomBasketName] = useState<string>("");
   const [customBenchmark, setCustomBenchmark] = useState<string>("^NSEI");
   const [customTimeframe, setCustomTimeframe] = useState<Timeframe>("1D");
   const [customTickers, setCustomTickers] = useState<string[]>([
@@ -195,23 +223,29 @@ export default function LandingPage() {
     "RELIANCE.NS",
   ]);
   const [customTickerInput, setCustomTickerInput] = useState<string>("");
+  const [composerError, setComposerError] = useState<string | null>(null);
 
   const activeBasket = useMemo(
     () => LIVE_BASKETS.find((b) => b.id === activeBasketId) ?? LIVE_BASKETS[0],
     [activeBasketId]
   );
 
+  const savedAsWorkbenchItems = useMemo(
+    () => savedBaskets.map(toLiveBasket),
+    [savedBaskets]
+  );
+
   const filteredBaskets = useMemo(() => {
     if (basketFilter === "all") return LIVE_BASKETS;
-    if (basketFilter === "saved") return [];
+    if (basketFilter === "saved") return savedAsWorkbenchItems;
     return LIVE_BASKETS.filter((b) => b.benchmark === basketFilter);
-  }, [basketFilter]);
+  }, [basketFilter, savedAsWorkbenchItems]);
 
   const selectedWorkbenchBasket = useMemo(() => {
     const inFiltered = filteredBaskets.find(
       (b) => b.id === selectedWorkbenchId
     );
-    return inFiltered ?? filteredBaskets[0] ?? LIVE_BASKETS[0];
+    return inFiltered ?? filteredBaskets[0] ?? null;
   }, [filteredBaskets, selectedWorkbenchId]);
 
   // Forward legacy /?benchmark=... share URLs directly to /compare
@@ -221,6 +255,18 @@ export default function LandingPage() {
       router.replace(`/compare${search}`);
     }
   }, [router]);
+
+  // Load & sync browser-saved baskets
+  useEffect(() => {
+    const sync = () => setSavedBaskets(loadSavedBaskets());
+    sync();
+    window.addEventListener(BASKETS_UPDATED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(BASKETS_UPDATED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   // Fetch live NSE market status from backend /health
   useEffect(() => {
@@ -292,6 +338,7 @@ export default function LandingPage() {
       return [...prev, normalized];
     });
     setCustomTickerInput("");
+    setComposerError(null);
   };
 
   const handleCustomTickerSubmit = (e: FormEvent) => {
@@ -303,14 +350,58 @@ export default function LandingPage() {
     setCustomTickers((prev) => prev.filter((item) => item !== sym));
   };
 
+  const handleSaveCustomBasket = () => {
+    if (!customBasketName.trim()) {
+      setComposerError("Give your basket a name before saving.");
+      return;
+    }
+    if (customTickers.length === 0) {
+      setComposerError("Add at least one NSE/BSE symbol.");
+      return;
+    }
+    const saved = saveCustomBasket({
+      name: customBasketName,
+      benchmark: customBenchmark,
+      stocks: customTickers,
+      timeframe: customTimeframe,
+      baseline: "open",
+    });
+    if (!saved) return;
+
+    setSavedBaskets(loadSavedBaskets());
+    setCustomBasketName("");
+    setComposerError(null);
+    setComposerOpen(false);
+    setBasketFilter("saved");
+    setSelectedWorkbenchId(saved.id);
+    setWorkbenchTimeframe(saved.timeframe);
+  };
+
   const handleLaunchCustomBasket = () => {
     if (customTickers.length === 0) {
       router.push("/compare");
       return;
     }
+    if (customBasketName.trim()) {
+      saveCustomBasket({
+        name: customBasketName,
+        benchmark: customBenchmark,
+        stocks: customTickers,
+        timeframe: customTimeframe,
+        baseline: "open",
+      });
+    }
     router.push(
       buildCompareHref(customBenchmark, customTickers, customTimeframe)
     );
+  };
+
+  const handleDeleteSaved = (id: string) => {
+    const next = deleteSavedBasket(id);
+    setSavedBaskets(next);
+    if (selectedWorkbenchId === id) {
+      setSelectedWorkbenchId(next[0]?.id ?? LIVE_BASKETS[0].id);
+    }
   };
 
   const isLive = health?.market_status === "open";
@@ -341,9 +432,9 @@ export default function LandingPage() {
       <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-[#FAFAFA]/90 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#09090B]/90">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
           <Link href="/" className="inline-flex items-center">
-         <ParlineBrand size="md" />
-       </Link>
-            
+            <ParlineBrand size="md" />
+          </Link>
+
           <div className="flex items-center gap-3">
             {health && (
               <div className="hidden items-center gap-2 text-xs sm:inline-flex">
@@ -564,7 +655,6 @@ export default function LandingPage() {
                           }`}
                         >
                           <div className="flex items-center justify-between gap-4">
-                            {/* Left: Label + Real INR Price */}
                             <div className="min-w-[105px]">
                               <div className="flex items-center gap-2">
                                 <span
@@ -583,7 +673,6 @@ export default function LandingPage() {
                               </p>
                             </div>
 
-                            {/* Center: Real Normalized Sparkline */}
                             <div className="hidden sm:block">
                               <svg
                                 width="92"
@@ -604,7 +693,6 @@ export default function LandingPage() {
                               </svg>
                             </div>
 
-                            {/* Right: Diverging Par Bar + Exact Alpha */}
                             <div className="flex flex-1 items-center justify-end gap-3">
                               <div className="hidden w-28 items-center sm:flex">
                                 <div className="flex w-1/2 justify-end pr-0.5">
@@ -694,7 +782,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* Interactive Basket Workbench (Built to Scale to Browser-Saved Baskets) */}
+      {/* Interactive Basket Workbench with Local Browser Persistence */}
       <section className="mx-auto w-full max-w-6xl flex-1 px-4 py-16 sm:px-6 lg:px-8">
         {/* Workbench Header + Filter Strip */}
         <div className="flex flex-col justify-between gap-4 pb-6 md:flex-row md:items-end">
@@ -715,7 +803,7 @@ export default function LandingPage() {
                   { id: "all", label: "All" },
                   { id: "^NSEI", label: "Nifty 50" },
                   { id: "^BSESN", label: "Sensex" },
-                  { id: "saved", label: "Saved (0)" },
+                  { id: "saved", label: `Saved (${savedBaskets.length})` },
                 ] as Array<{ id: BasketFilter; label: string }>
               ).map((tab) => {
                 const active = !composerOpen && basketFilter === tab.id;
@@ -741,7 +829,10 @@ export default function LandingPage() {
 
             <button
               type="button"
-              onClick={() => setComposerOpen((prev) => !prev)}
+              onClick={() => {
+                setComposerError(null);
+                setComposerOpen((prev) => !prev);
+              }}
               className={`rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors ${
                 composerOpen
                   ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950"
@@ -763,43 +854,49 @@ export default function LandingPage() {
               </span>
               <span>
                 {basketFilter === "saved"
-                  ? "0 Stored"
+                  ? `${savedBaskets.length} Stored`
                   : `${filteredBaskets.length} Ready`}
               </span>
             </div>
 
-            {basketFilter === "saved" ? (
+            {filteredBaskets.length === 0 ? (
               <div className="flex min-h-[280px] flex-col items-start justify-center px-6 py-10">
                 <p className="font-mono text-xs uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-                  Browser Storage Slot
+                  Browser Storage
                 </p>
                 <h3 className="mt-2 text-base font-semibold text-zinc-950 dark:text-white">
                   No saved baskets yet
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
-                  Your custom NSE/BSE baskets will live right here in local
-                  browser storage—zero account required. Assemble one now to
-                  launch straight into the terminal.
+                  Name and save your custom NSE/BSE baskets right in this
+                  browser—zero account required.
                 </p>
                 <button
                   type="button"
                   onClick={() => setComposerOpen(true)}
                   className="mt-5 rounded-lg bg-zinc-950 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
                 >
-                  Open Custom Composer
+                  Create &amp; Save Basket
                 </button>
               </div>
             ) : (
               <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
                 {filteredBaskets.map((basket, index) => {
                   const isSelected =
-                    !composerOpen && selectedWorkbenchBasket.id === basket.id;
+                    !composerOpen && selectedWorkbenchBasket?.id === basket.id;
                   return (
-                    <button
+                    <div
                       key={basket.id}
-                      type="button"
                       onClick={() => handleSelectWorkbenchBasket(basket)}
-                      className={`group relative flex w-full items-start justify-between gap-4 px-5 py-4 text-left transition-colors ${
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleSelectWorkbenchBasket(basket);
+                        }
+                      }}
+                      className={`group relative flex w-full cursor-pointer items-start justify-between gap-3 px-5 py-4 text-left transition-colors ${
                         isSelected
                           ? "bg-zinc-950 text-white dark:bg-zinc-900"
                           : "hover:bg-zinc-50 dark:hover:bg-zinc-900/50"
@@ -808,19 +905,13 @@ export default function LandingPage() {
                       {isSelected && (
                         <span className="absolute inset-y-0 left-0 w-1 bg-emerald-500" />
                       )}
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2.5">
-                          <span
-                            className={`font-mono text-[11px] ${
-                              isSelected
-                                ? "text-zinc-400"
-                                : "text-zinc-400 dark:text-zinc-500"
-                            }`}
-                          >
-                            0{index + 1}
+                          <span className="font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
+                            {String(index + 1).padStart(2, "0")}
                           </span>
                           <span
-                            className={`text-sm font-semibold tracking-tight ${
+                            className={`truncate text-sm font-semibold tracking-tight ${
                               isSelected
                                 ? "text-white"
                                 : "text-zinc-950 dark:text-zinc-100"
@@ -840,27 +931,41 @@ export default function LandingPage() {
                         </p>
                       </div>
 
-                      <div className="shrink-0 text-right font-mono text-[11px]">
-                        <p
-                          className={
-                            isSelected
-                              ? "text-emerald-400"
-                              : "text-zinc-600 dark:text-zinc-400"
-                          }
-                        >
-                          {basket.benchmarkLabel}
-                        </p>
-                        <p
-                          className={
-                            isSelected
-                              ? "text-zinc-400"
-                              : "text-zinc-400 dark:text-zinc-500"
-                          }
-                        >
-                          {basket.timeframe}
-                        </p>
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        <div className="text-right font-mono text-[11px]">
+                          <p
+                            className={
+                              isSelected
+                                ? "text-emerald-400"
+                                : "text-zinc-600 dark:text-zinc-400"
+                            }
+                          >
+                            {basket.benchmarkLabel}
+                          </p>
+                          <p className="text-zinc-400 dark:text-zinc-500">
+                            {basket.timeframe}
+                          </p>
+                        </div>
+
+                        {basket.isSaved && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteSaved(basket.id);
+                            }}
+                            aria-label={`Delete ${basket.title}`}
+                            className={`rounded p-1 text-xs transition-colors ${
+                              isSelected
+                                ? "text-zinc-400 hover:bg-zinc-800 hover:text-rose-400"
+                                : "text-zinc-400 hover:bg-zinc-200 hover:text-rose-600 dark:hover:bg-zinc-800 dark:hover:text-rose-400"
+                            }`}
+                          >
+                            ×
+                          </button>
+                        )}
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -869,7 +974,7 @@ export default function LandingPage() {
 
           {/* Right Stage: Interactive Basket Inspector OR Custom Composer */}
           <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-7">
-            {composerOpen ? (
+            {composerOpen || !selectedWorkbenchBasket ? (
               /* Custom Basket Composer */
               <div className="flex h-full flex-col justify-between gap-6">
                 <div>
@@ -883,11 +988,33 @@ export default function LandingPage() {
                   </div>
 
                   <h3 className="mt-2 text-xl font-semibold tracking-tight text-zinc-950 dark:text-white">
-                    Assemble a normalized comparison
+                    Name and save a custom comparison
                   </h3>
 
+                  {/* Basket Name Input */}
+                  <div className="mt-5">
+                    <label
+                      htmlFor="custom-basket-name"
+                      className="text-xs font-medium text-zinc-500 dark:text-zinc-400"
+                    >
+                      Basket Name (saved locally in this browser)
+                    </label>
+                    <input
+                      id="custom-basket-name"
+                      type="text"
+                      maxLength={40}
+                      value={customBasketName}
+                      onChange={(e) => {
+                        setCustomBasketName(e.target.value);
+                        setComposerError(null);
+                      }}
+                      placeholder="e.g. Core IT Alpha, PSU Banks, My Watchlist"
+                      className="mt-2 w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-950 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-white dark:placeholder:text-zinc-500 dark:focus:border-zinc-300"
+                    />
+                  </div>
+
                   {/* Benchmark + Window Row */}
-                  <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                         Benchmark Par (0.00%)
@@ -1012,24 +1139,41 @@ export default function LandingPage() {
                         ))}
                     </div>
                   )}
+
+                  {composerError && (
+                    <p className="mt-3 text-xs text-rose-600 dark:text-rose-400">
+                      {composerError}
+                    </p>
+                  )}
                 </div>
 
-                {/* Launch Strip */}
+                {/* Save & Launch Strip */}
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-5 dark:border-zinc-800/80">
                   <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Local saving coming soon — launches directly in terminal
+                    Stored privately in your browser (localStorage)
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleLaunchCustomBasket}
-                    className="rounded-lg bg-zinc-950 px-5 py-2.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
-                  >
-                    Launch Custom Basket
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSaveCustomBasket}
+                      className="rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-xs font-medium text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+                    >
+                      Save Basket
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLaunchCustomBasket}
+                      className="rounded-lg bg-zinc-950 px-5 py-2.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+                    >
+                      {customBasketName.trim()
+                        ? "Save & Launch"
+                        : "Launch Basket"}
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
-              /* Selected Curated Basket Inspector */
+              /* Selected Curated or Saved Basket Inspector */
               <div className="flex h-full flex-col justify-between gap-6">
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1038,7 +1182,6 @@ export default function LandingPage() {
                       Par)
                     </span>
 
-                    {/* Live Timeframe Override inside Inspector */}
                     <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 font-mono text-xs dark:border-zinc-800 dark:bg-zinc-900">
                       {TIMEFRAME_OPTIONS.map((tf) => (
                         <button
@@ -1102,18 +1245,40 @@ export default function LandingPage() {
 
                 {/* Action Footer */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomBenchmark(selectedWorkbenchBasket.benchmark);
-                      setCustomTickers(selectedWorkbenchBasket.stocks);
-                      setCustomTimeframe(workbenchTimeframe);
-                      setComposerOpen(true);
-                    }}
-                    className="text-xs font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-4 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:decoration-zinc-700 dark:hover:text-white"
-                  >
-                    Customize this basket
-                  </button>
+                  <div className="flex items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomBasketName(
+                          selectedWorkbenchBasket.isSaved
+                            ? selectedWorkbenchBasket.title
+                            : ""
+                        );
+                        setCustomBenchmark(selectedWorkbenchBasket.benchmark);
+                        setCustomTickers(selectedWorkbenchBasket.stocks);
+                        setCustomTimeframe(workbenchTimeframe);
+                        setComposerError(null);
+                        setComposerOpen(true);
+                      }}
+                      className="text-xs font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-4 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:decoration-zinc-700 dark:hover:text-white"
+                    >
+                      {selectedWorkbenchBasket.isSaved
+                        ? "Edit basket"
+                        : "Customize & save"}
+                    </button>
+
+                    {selectedWorkbenchBasket.isSaved && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDeleteSaved(selectedWorkbenchBasket.id)
+                        }
+                        className="text-xs font-medium text-rose-600 underline decoration-rose-300 underline-offset-4 transition-colors hover:text-rose-700 dark:text-rose-400 dark:decoration-rose-500/40"
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
 
                   <Link
                     href={buildCompareHref(

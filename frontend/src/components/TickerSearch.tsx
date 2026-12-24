@@ -61,7 +61,6 @@ export default function TickerSearch({
     ]);
   }, [benchmark, selectedStocks]);
 
-  // Close dropdown on outside click
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
       if (
@@ -75,7 +74,6 @@ export default function TickerSearch({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
-  // Query backend search endpoint (falls back to bundled catalog while offline)
   useEffect(() => {
     if (!open || isFull) return;
 
@@ -127,7 +125,6 @@ export default function TickerSearch({
     };
   }, [query, open, isFull, instruments, excludedSet]);
 
-  // Offer direct NSE lookup when user types an unlisted symbol
   const customOption = useMemo<Instrument | null>(() => {
     const candidate = normalizeCustomTicker(query);
     if (!candidate) return null;
@@ -190,23 +187,29 @@ export default function TickerSearch({
 
   return (
     <div ref={containerRef} className="relative w-full">
-      <div className="flex min-h-[44px] flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 transition-colors focus-within:border-zinc-900">
+      <div className="flex min-h-[44px] flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 transition-colors focus-within:border-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:focus-within:border-zinc-500">
         {/* Selected Stock Pills */}
         {selectedStocks.map((symbol, idx) => (
           <span
             key={symbol}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-900"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
           >
             <span
-              className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: getStockColor(idx) }}
+              className={`h-2 w-2 rounded-full ${
+                idx === 0 ? "bg-zinc-950 dark:bg-zinc-50" : ""
+              }`}
+              style={
+                idx === 0
+                  ? undefined
+                  : { backgroundColor: getStockColor(idx) }
+              }
             />
             <span>{getDisplayLabel(symbol, instruments)}</span>
             <button
               type="button"
               onClick={() => onRemoveStock(symbol)}
               aria-label={`Remove ${symbol}`}
-              className="ml-0.5 rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-200 hover:text-zinc-900"
+              className="ml-0.5 rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-200 hover:text-zinc-900 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-white"
             >
               <svg
                 className="h-3 w-3"
@@ -225,7 +228,7 @@ export default function TickerSearch({
         {/* Inline Search Input */}
         <div className="flex min-w-[160px] flex-1 items-center gap-2">
           <svg
-            className="h-4 w-4 shrink-0 text-zinc-400"
+            className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500"
             viewBox="0 0 20 20"
             fill="none"
             stroke="currentColor"
@@ -252,24 +255,24 @@ export default function TickerSearch({
                 ? `Max ${MAX_STOCKS} picks active — remove one to swap`
                 : "Add NSE stock or sector (e.g. TCS, INFY, Nifty Bank)..."
             }
-            className="w-full bg-transparent py-1 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-400"
+            className="w-full bg-transparent py-1 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-400 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:disabled:text-zinc-600"
           />
         </div>
 
-        <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+        <span className="font-mono text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
           {selectedStocks.length}/{MAX_STOCKS}
         </span>
       </div>
 
       {/* Dropdown Menu */}
       {open && !isFull && (
-        <div className="absolute left-0 right-0 z-30 mt-1.5 max-h-72 overflow-y-auto rounded-xl border border-zinc-200 bg-white py-1 shadow-lg shadow-zinc-950/5">
+        <div className="absolute left-0 right-0 z-30 mt-1.5 max-h-72 overflow-y-auto rounded-xl border border-zinc-200 bg-white py-1 shadow-lg shadow-zinc-950/5 dark:border-zinc-800 dark:bg-zinc-950 dark:shadow-black/50">
           {searching && displayedOptions.length === 0 ? (
-            <div className="px-3.5 py-2.5 text-xs text-zinc-500">
+            <div className="px-3.5 py-2.5 text-xs text-zinc-500 dark:text-zinc-400">
               Searching NSE tickers...
             </div>
           ) : displayedOptions.length === 0 ? (
-            <div className="px-3.5 py-2.5 text-xs text-zinc-500">
+            <div className="px-3.5 py-2.5 text-xs text-zinc-500 dark:text-zinc-400">
               No matching tickers found. Type an exact NSE symbol (like CESC) to
               fetch it directly.
             </div>
@@ -283,23 +286,25 @@ export default function TickerSearch({
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => handleSelect(item.symbol)}
                   className={`flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors ${
-                    isHighlighted ? "bg-zinc-100" : "bg-white hover:bg-zinc-50"
+                    isHighlighted
+                      ? "bg-zinc-100 dark:bg-zinc-900"
+                      : "bg-white hover:bg-zinc-50 dark:bg-zinc-950 dark:hover:bg-zinc-900/70"
                   }`}
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-zinc-900">
+                      <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
                         {item.label}
                       </span>
-                      <span className="font-mono text-[11px] text-zinc-400">
+                      <span className="font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
                         {item.symbol}
                       </span>
                     </div>
-                    <p className="truncate text-xs text-zinc-500">
+                    <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
                       {item.name}
                     </p>
                   </div>
-                  <span className="shrink-0 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] text-zinc-600">
+                  <span className="shrink-0 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
                     {item.sector}
                   </span>
                 </button>
