@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useMemo, useState } from "react";
-
+import SiteFooter from "@/components/SiteFooter";
 import MarketBackdrop from "@/components/MarketBackdrop";
 import { ParlineBrand } from "@/components/ParlineLogo";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -1297,119 +1297,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* High-Contrast Institutional Footer */}
-      <footer className="border-t border-zinc-900 bg-zinc-950 text-zinc-400 dark:border-zinc-800">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
-            {/* Brand Column */}
-            <div className="md:col-span-5">
-              <ParlineBrand size="md" forceDark />
-              <p className="mt-4 max-w-sm text-sm leading-relaxed text-zinc-400">
-                Minimalist, zero-login relative-strength terminal for Indian
-                equities. Built to separate real stock outperformance from broad
-                index movement.
-              </p>
-              <div className="mt-5 flex items-center gap-2.5 font-mono text-xs">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    isLive ? "bg-emerald-500" : "bg-zinc-600"
-                  }`}
-                />
-                <span className="text-zinc-300">
-                  {isLive
-                    ? "NSE Regular Session Active"
-                    : "After-Hours Session Replay Active"}
-                </span>
-              </div>
-            </div>
-
-            {/* Terminal Column */}
-            <div className="md:col-span-2">
-              <h4 className="font-mono text-xs font-medium uppercase tracking-wider text-zinc-200">
-                Terminal
-              </h4>
-              <ul className="mt-4 space-y-2.5 text-sm">
-                <li>
-                  <Link
-                    href="/compare"
-                    className="transition-colors hover:text-white"
-                  >
-                    Compare Stocks
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/compare?benchmark=%5ENSEI&stocks=TCS.NS%2CRELIANCE.NS&tf=1D&baseline=open"
-                    className="transition-colors hover:text-white"
-                  >
-                    Nifty 50 Par
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/compare?benchmark=%5EBSESN&stocks=HDFCBANK.NS%2CICICIBANK.NS&tf=1D&baseline=open"
-                    className="transition-colors hover:text-white"
-                  >
-                    Sensex Par
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/compare?benchmark=%5ENSEI&stocks=%5ENSEBANK%2C%5ECNXIT%2C%5ECNXAUTO&tf=5D&baseline=open"
-                    className="transition-colors hover:text-white"
-                  >
-                    Sector Rotation
-                  </Link>
-                </li>
-              </ul>
-            </div>
-
-            {/* Baskets Column */}
-            <div className="md:col-span-2">
-              <h4 className="font-mono text-xs font-medium uppercase tracking-wider text-zinc-200">
-                Baskets
-              </h4>
-              <ul className="mt-4 space-y-2.5 text-sm">
-                {LIVE_BASKETS.map((b) => (
-                  <li key={b.id}>
-                    <Link
-                      href={b.href}
-                      className="transition-colors hover:text-white"
-                    >
-                      {b.title}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Data & Feed Spec Column */}
-            <div className="md:col-span-3">
-              <h4 className="font-mono text-xs font-medium uppercase tracking-wider text-zinc-200">
-                Market Data Spec
-              </h4>
-              <ul className="mt-4 space-y-2.5 text-xs leading-relaxed text-zinc-400">
-                <li>Exchanges: NSE (.NS) &amp; BSE (.BO)</li>
-                <li>Session Window: 09:15 – 15:30 IST (Mon–Fri)</li>
-                <li>Baseline: 0.00% Session Open or Prev Close</li>
-                <li>Feed: Yahoo Finance v8 · 25s SSE Live / Disk Replay</li>
-              </ul>
-            </div>
-          </div>
-
-          {/* Bottom Legal / Copyright Bar */}
-          <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-zinc-800/90 pt-6 text-xs text-zinc-500 sm:flex-row sm:items-center">
-            <p>
-              Parline · Open-source relative-strength engine. Zero accounts,
-              zero tracking.
-            </p>
-            <p>
-              Market figures normalized for informational analysis only. Not
-              SEBI-registered investment advice.
-            </p>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter isLive={health ? isLive : null} />
     </div>
   );
 }
